@@ -1,6 +1,6 @@
 "use client";
 
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
 
@@ -8,12 +8,10 @@ import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
-import type { ExtractionAdapter, ExtractionResponse } from "@/lib/extraction-adapter";
+import { createBackendExtractionAdapter, type ExtractionAdapter, type ExtractionResponse } from "@/lib/extraction-adapter";
+import { ExtractionResults } from "@/components/extraction/extraction-results";
 
 type Phase = "processing" | "success" | "error";
-
-/** Safe, human message — never raw server responses or patient data. */
-const SAFE_ERROR = "We couldn’t process your documents.";
 
 /**
  * Extraction waiting screen. Starts extraction through a typed
@@ -35,9 +33,11 @@ export function ExtractionProcessing({
   const router = useRouter();
   const { documents } = usePatientSession();
 
-  const resolvedAdapter: ExtractionAdapter = adapter ?? notConnectedAdapter;
+  const defaultAdapter = useMemo(() => createBackendExtractionAdapter(), []);
+  const resolvedAdapter: ExtractionAdapter = adapter ?? defaultAdapter;
 
   const [phase, setPhase] = useState<Phase>("processing");
+  const [result, setResult] = useState<ExtractionResponse | null>(null);
 
   // Attempt tracking: no duplicate submissions; ignore late/abandoned.
   const attemptSeqRef = useRef(0);
@@ -68,6 +68,7 @@ export function ExtractionProcessing({
 
       if (outcome.status === "success") {
         onCompleteRef.current?.(outcome.response);
+        setResult(outcome.response); // preserve raw; do not re-trigger
         setPhase("success");
       } else {
         setPhase("error"); // single honest failure; no partial success
@@ -114,6 +115,18 @@ export function ExtractionProcessing({
 
   const count = documents.length;
 
+  // results screen (replaces placeholder) — rendered before shell return
+  if (phase === "success" && result !== null) {
+    return (
+      <ExtractionResults
+        response={result}
+        documents={documents}
+        onBackToDocuments={backToDocuments}
+        onRetry={startNewAttempt}
+      />
+    );
+  }
+
   return (
     <MobilePageShell>
       <header className="flex items-center gap-3">
@@ -123,13 +136,13 @@ export function ExtractionProcessing({
         </span>
       </header>
 
-      {/* Live region announces status; keyboard focus isn't moved. */}
+      {/* Live region announces short status only; full results NOT repeated. */}
       <div aria-live="polite" aria-atomic="true" className="mt-8">
         {phase === "processing" && <ProcessingView count={count} documents={documents} />}
-        {phase === "success" && <SuccessView />}
         {phase === "error" && (
           <ErrorView onRetry={startNewAttempt} onBackToDocuments={backToDocuments} />
         )}
+        {phase === "success" && <span className="sr-only">Extraction complete. Results loaded.</span>}
       </div>
 
       {phase === "processing" && (
@@ -151,17 +164,6 @@ export function ExtractionProcessing({
         </div>
       )}
 
-      {/* Error already renders its own "Back to documents". */}
-      {phase === "success" && (
-        <Button
-          type="button"
-          variant="outline"
-          className="mt-4 min-h-12 w-full rounded-xl"
-          onClick={backToDocuments}
-        >
-          Back to documents
-        </Button>
-      )}
     </MobilePageShell>
   );
 }
@@ -204,23 +206,6 @@ function ProcessingView({
 
       <p className="mt-6 text-sm leading-relaxed text-text-secondary">
         You&rsquo;ll review and approve the results before copying.
-      </p>
-    </section>
-  );
-}
-
-function SuccessView() {
-  return (
-    <section aria-labelledby="success-heading">
-      <h1
-        id="success-heading"
-        className="text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary"
-      >
-        Extraction complete
-      </h1>
-      <p className="mt-2 text-base leading-relaxed text-text-secondary">
-        The extraction response was returned. The clinical review screen
-        will be connected next. Nothing has been approved or saved.
       </p>
     </section>
   );
@@ -271,8 +256,3 @@ function Spinner() {
   );
 }
 
-/** Used when no backend adapter is injected; honest failure, no fake success. */
-const notConnectedAdapter: ExtractionAdapter = {
-  supportsCancellation: false,
-  extract: () => Promise.resolve({ status: "failure", message: SAFE_ERROR }),
-};

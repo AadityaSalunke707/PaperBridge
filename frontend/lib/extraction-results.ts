@@ -1,0 +1,333 @@
+import type {
+  BatchExtractionResponse,
+  DocumentExtractionResult,
+  EvidenceEntry,
+  ExtractionResponse,
+  MedicationEntry,
+  OcrSuccessResponse,
+} from "@/lib/extraction-adapter";
+import type { SelectedDocument } from "@/types/documents";
+
+/**
+ * Frontend view-model for the extraction-results screen.
+ *
+ * Small typed adapter that normalises the ACTUAL backend response for
+ * display WITHOUT changing clinical meaning. Original `raw` backend
+ * response is preserved. No fabricated data. No unit conversion. No
+ * inference of confirmed/suspected/negated. No clinical
+ * reconciliation. Unsupported info is marked unavailable, not guessed.
+ *
+ * Backend reality (see `paperbridgeapp/app/api/ocr/route.ts` +
+ * `lib/paperbridge/extract-discharge-letter.ts`):
+ *   per-document `POST /api/ocr` →
+ *   { diagnoses, allergies, medications, flags, pageCount, rawPages }
+ *   diagnoses/allergies: { text, page }
+ *   medications: { text, page, substance, strengthMg, schedule }
+ *   `strengthMg` = original "…mg" match only; `text` keeps full wording.
+ * NO patient identity, NO document date, NO clinical status/qualifier,
+ * NO medication form/product-name mapping, NO source quote/coordinates,
+ * NO confidence score, NO conflict detection, NO cross-document match.
+ */
+
+export type ExtractionWarningOrigin = "backend" | "frontend-derived";
+
+export type ExtractionWarning = {
+  id: string;
+  message: string;
+  origin: ExtractionWarningOrigin;
+  /** Source document, if known. */
+  sourceDocumentId?: string;
+  sourceName?: string;
+  /** Source page, if known. */
+  page?: number;
+  /** Element id to scroll to, if applicable. */
+  targetId?: string;
+};
+
+export type DiagnosisItem = {
+  id: string;
+  description: string;
+  page?: number;
+  sourceDocumentId?: string;
+  sourceName?: string;
+  /** Not available from backend; never inferred. */
+  sourceDate?: string;
+};
+
+export type MedicationMissingField = "ingredient" | "strength" | "instructions";
+
+export type MedicationItem = {
+  id: string;
+  /** Original full wording, preserved. */
+  text: string;
+  /** Active ingredient / substance; null = not identified. */
+  substance: string | null;
+  /** Original strength match incl. unit (backend `strengthMg`); NOT converted. */
+  strength: string | null;
+  /** Original administration instructions; null = not identified. */
+  schedule: string | null;
+  page?: number;
+  sourceDocumentId?: string;
+  sourceName?: string;
+  sourceDate?: string;
+  missingFields: MedicationMissingField[];
+};
+
+export type DocumentStatus =
+  | "processed"
+  | "failed"
+  | "unknown";
+
+export type DocumentSummary = {
+  id: string;
+  name: string;
+  status: DocumentStatus;
+  /** Backend page count if known; never invented. */
+  pageCount?: number;
+  /** Object URL for preview if available. */
+  previewUrl?: string;
+  mimeType?: string;
+  /** Processing message for failed docs; safe. */
+  message?: string;
+};
+
+export type ExtractionResultsView = {
+  /** Original, untouched response. */
+  raw: ExtractionResponse;
+  documents: DocumentSummary[];
+  diagnoses: DiagnosisItem[];
+  medications: MedicationItem[];
+  warnings: ExtractionWarning[];
+  /** Counts that are actually known. */
+  processedCount: number;
+  failedCount: number;
+  totalCount: number;
+  partial: boolean;
+  /** No usable extraction result / unsupported shape. */
+  hasUsableResult: boolean;
+  /**
+   * Patient identity. Backend provides NO identity fields; we never
+   * invent a name. `checked` is always false here.
+   */
+  identity: { checked: false; note: string };
+  /** Document date availability. Backend provides none. */
+  documentDateAvailable: false;
+};
+
+const IDENTITY_NOTE =
+  "Patient identity could not be checked from the extracted information.";
+
+/* ---------- shape guards (no `any`, no crash) ---------- */
+
+function isRecord(v: unknown): v is Record<string, unknown> {
+  return typeof v === "object" && v !== null;
+}
+
+function isOcrSuccess(v: unknown): v is OcrSuccessResponse {
+  return (
+    isRecord(v) &&
+    Array.isArray(v.diagnoses) &&
+    Array.isArray(v.medications) &&
+    Array.isArray(v.flags)
+  );
+}
+
+function isBatch(v: unknown): v is BatchExtractionResponse {
+  return isRecord(v) && Array.isArray(v.results);
+}
+
+function asPage(v: unknown): number | undefined {
+  return typeof v === "number" && Number.isFinite(v) && v >= 1 ? v : undefined;
+}
+
+/* ---------- adapter ---------- */
+
+export function toExtractionResultsView(
+  response: ExtractionResponse,
+  selectedDocuments: SelectedDocument[],
+): ExtractionResultsView {
+  const warnings: ExtractionWarning[] = [];
+  const diagnoses: DiagnosisItem[] = [];
+  const medications: MedicationItem[] = [];
+
+  // Per-document selected files keyed by stable id (original files kept).
+  const selectedById = new Map(
+    selectedDocuments.map((d) => [d.id, d] as const),
+  );
+
+  // --- Determine per-document results (per-doc backend; NOT aggregated). ---
+  let perDoc: Array<{
+    documentId?: string;
+    name?: string;
+    status: DocumentStatus;
+    message?: string;
+    body?: OcrSuccessResponse;
+  }> = [];
+
+  if (isBatch(response)) {
+    perDoc = response.results.map((r: DocumentExtractionResult) => ({
+      documentId: r.documentId,
+      name: r.name,
+      status: r.status === "success" ? "processed" : "failed",
+      message: r.status === "failure" ? r.message : undefined,
+      body: isOcrSuccess(r.response) ? r.response : undefined,
+    }));
+  } else if (isOcrSuccess(response)) {
+    // Single aggregated doc (defensive; adapter normally returns batch).
+    perDoc = [{ status: "processed", body: response }];
+  } else {
+    perDoc = [];
+  }
+
+  // --- Document summaries (processing status only if known). ---
+  const documents: DocumentSummary[] = perDoc.map((d, index) => {
+    const sel = d.documentId ? selectedById.get(d.documentId) : undefined;
+    const id = d.documentId ?? sel?.id ?? `doc-${index}`;
+    const name = d.name ?? sel?.name ?? `Document ${index + 1}`;
+    return {
+      id,
+      name,
+      status: d.status,
+      pageCount:
+        d.body && typeof d.body.pageCount === "number"
+          ? d.body.pageCount
+          : undefined, // not invented
+      previewUrl: sel?.previewUrl,
+      mimeType: sel?.mimeType,
+      message: d.message,
+    };
+  });
+
+  // Selected docs with no matching result (still in session; result may
+  // not correspond). Keep honest "unknown" entries.
+  for (const sel of selectedDocuments) {
+    if (!documents.some((d) => d.id === sel.id)) {
+      documents.push({
+        id: sel.id,
+        name: sel.name,
+        status: "unknown",
+        previewUrl: sel.previewUrl,
+        mimeType: sel.mimeType,
+      });
+    }
+  }
+
+  const processedCount = perDoc.filter((d) => d.status === "processed").length;
+  const failedCount = perDoc.filter((d) => d.status === "failed").length;
+  const totalCount = documents.length;
+  const partial = failedCount > 0 && processedCount > 0;
+
+  // --- Clinical items + backend warnings per document. ---
+  perDoc.forEach((d, docIndex) => {
+    const sel = d.documentId ? selectedById.get(d.documentId) : undefined;
+    const sourceDocumentId = d.documentId ?? sel?.id;
+    const sourceName = d.name ?? sel?.name ?? `Document ${docIndex + 1}`;
+    const body = d.body;
+
+    if (d.status === "failed") {
+      warnings.push({
+        id: `warn-failed-${sourceDocumentId ?? docIndex}`,
+        message: `One document could not be processed.`,
+        origin: "backend",
+        sourceDocumentId,
+        sourceName,
+        targetId: `doc-${sourceDocumentId ?? docIndex}`,
+      });
+      // (backend `message` intentionally not surfaced raw)
+    }
+
+    if (!body) return;
+
+    body.diagnoses.forEach((e: EvidenceEntry, i: number) => {
+      diagnoses.push({
+        id: `${sourceDocumentId ?? docIndex}-diagnosis-${i}`,
+        description: e.text, // preserve wording; no status inference
+        page: asPage(e.page),
+        sourceDocumentId,
+        sourceName,
+      });
+    });
+
+    body.medications.forEach((m: MedicationEntry, i: number) => {
+      const missingFields: MedicationMissingField[] = [];
+      if (!m.substance || !m.substance.trim()) missingFields.push("ingredient");
+      if (!m.strengthMg || !m.strengthMg.trim()) missingFields.push("strength");
+      if (!m.schedule || !m.schedule.trim()) missingFields.push("instructions");
+
+      medications.push({
+        id: `${sourceDocumentId ?? docIndex}-medication-${i}`,
+        text: m.text,
+        substance: m.substance && m.substance.trim() ? m.substance : null,
+        strength: m.strengthMg && m.strengthMg.trim() ? m.strengthMg : null, // not converted
+        schedule: m.schedule && m.schedule.trim() ? m.schedule : null,
+        page: asPage(m.page),
+        sourceDocumentId,
+        sourceName,
+        missingFields, // "not identified"; NOT "unreadable"
+      });
+    });
+
+    // Backend `flags` are surfaced verbatim (safe, non-clinical-invented).
+    body.flags.forEach((flag, i) => {
+      warnings.push({
+        id: `warn-flag-${sourceDocumentId ?? docIndex}-${i}`,
+        message: flag,
+        origin: "backend",
+        sourceDocumentId,
+        sourceName,
+        targetId: `doc-${sourceDocumentId ?? docIndex}`,
+      });
+    });
+  });
+
+  // --- Partial-results warning (only when actually known). ---
+  if (partial) {
+    warnings.unshift({
+      id: "warn-partial",
+      message: `Results are available for ${processedCount} of ${processedCount + failedCount} documents. ${failedCount} document${failedCount === 1 ? "" : "s"} could not be processed.`,
+      origin: "frontend-derived",
+    });
+  } else if (failedCount > 0) {
+    warnings.unshift({
+      id: "warn-partial",
+      message: `${failedCount} document${failedCount === 1 ? "" : "s"} could not be processed.`,
+      origin: "frontend-derived",
+    });
+  }
+
+  const deduped = dedupeWarnings(warnings);
+
+  const hasUsableResult =
+    processedCount > 0 || diagnoses.length > 0 || medications.length > 0;
+
+  return {
+    raw: response,
+    documents,
+    diagnoses,
+    medications,
+    warnings: deduped,
+    processedCount,
+    failedCount,
+    totalCount,
+    partial: failedCount > 0,
+    hasUsableResult,
+    identity: { checked: false, note: IDENTITY_NOTE },
+    documentDateAvailable: false,
+  };
+}
+
+function dedupeWarnings(warnings: ExtractionWarning[]): ExtractionWarning[] {
+  const seen = new Set<string>();
+  const out: ExtractionWarning[] = [];
+  for (const w of warnings) {
+    const key = `${w.origin}|${w.message}|${w.sourceDocumentId ?? ""}|${w.page ?? ""}`;
+    if (seen.has(key)) continue; // don't count same issue repeatedly
+    seen.add(key);
+    out.push(w);
+  }
+  return out;
+}
+
+/** Safe message for unsupported/invalid response shapes. */
+export const UNSUPPORTED_RESULT_MESSAGE =
+  "We couldn’t display the extraction result.";

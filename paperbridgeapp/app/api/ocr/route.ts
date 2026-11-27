@@ -48,6 +48,24 @@ function isOcrPages(value: unknown): value is OcrPage[] {
   return Array.isArray(value) && value.every(isOcrPage);
 }
 
+function getResponseText(value: unknown): string | null {
+  if (!isRecord(value)) return null;
+  if (typeof value.output_text === "string") return value.output_text;
+  if (!Array.isArray(value.output)) return null;
+
+  const text = value.output.flatMap((item) => {
+    if (!isRecord(item) || !Array.isArray(item.content)) return [];
+    return item.content.flatMap((content) =>
+      isRecord(content) &&
+      content.type === "output_text" &&
+      typeof content.text === "string"
+        ? [content.text]
+        : [],
+    );
+  });
+  return text.length ? text.join("") : null;
+}
+
 export async function POST(request: Request): Promise<Response> {
   const requestStartedAt = Date.now();
   let formData: FormData;
@@ -69,28 +87,17 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError("The document exceeds the 20 MB prototype limit.", 413);
   }
 
-  const endpoint = process.env.MISTRAL_OCR_ENDPOINT?.trim();
-  const apiKey = process.env.MISTRAL_OCR_API_KEY?.trim();
-  const authHeader =
-    process.env.MISTRAL_OCR_AUTH_HEADER?.trim() || "Authorization";
-  const authSchemeValue = process.env.MISTRAL_OCR_AUTH_SCHEME;
-  const authScheme =
-    authSchemeValue === undefined ? "Bearer" : authSchemeValue.trim();
-  const deployment = process.env.MISTRAL_OCR_DEPLOYMENT?.trim();
+  const endpoint = process.env.AZURE_OPENAI_ENDPOINT?.trim();
+  const apiKey = process.env.AZURE_OPENAI_API_KEY?.trim();
+  const deployment = process.env.AZURE_OPENAI_DEPLOYMENT?.trim();
   if (!endpoint || !apiKey || !deployment) {
     const missingSettings = [
-      !endpoint && "MISTRAL_OCR_ENDPOINT",
-      !apiKey && "MISTRAL_OCR_API_KEY",
-      !deployment && "MISTRAL_OCR_DEPLOYMENT",
+      !endpoint && "AZURE_OPENAI_ENDPOINT",
+      !apiKey && "AZURE_OPENAI_API_KEY",
+      !deployment && "AZURE_OPENAI_DEPLOYMENT",
     ].filter((setting): setting is string => Boolean(setting));
     return jsonError(
       `Configure ${missingSettings.join(", ")} in the server environment.`,
-      503,
-    );
-  }
-  if (!/^[A-Za-z0-9-]+$/.test(authHeader) || /[\r\n]/.test(authScheme)) {
-    return jsonError(
-      "Configure a valid MISTRAL_OCR_AUTH_HEADER and MISTRAL_OCR_AUTH_SCHEME.",
       503,
     );
   }
@@ -99,10 +106,17 @@ export async function POST(request: Request): Promise<Response> {
   try {
     targetUrl = new URL(endpoint);
   } catch {
-    return jsonError("MISTRAL_OCR_ENDPOINT must be a valid HTTPS URL.", 503);
+    return jsonError("AZURE_OPENAI_ENDPOINT must be a valid HTTPS URL.", 503);
   }
-  if (targetUrl.protocol !== "https:" || targetUrl.username || targetUrl.password) {
-    return jsonError("MISTRAL_OCR_ENDPOINT must be a valid HTTPS URL.", 503);
+  if (
+    targetUrl.protocol !== "https:" ||
+    targetUrl.username ||
+    targetUrl.password ||
+    (targetUrl.pathname !== "/" && targetUrl.pathname !== "") ||
+    targetUrl.search ||
+    targetUrl.hash
+  ) {
+    return jsonError("AZURE_OPENAI_ENDPOINT must be a valid HTTPS base URL.", 503);
   }
 
   let fileBytes: Uint8Array;
@@ -118,13 +132,47 @@ export async function POST(request: Request): Promise<Response> {
 
   const base64Document = Buffer.from(fileBytes).toString("base64");
   const dataUrl = `data:${mimeType};base64,${base64Document}`;
-  const document =
+  const documentInput =
     mimeType === "application/pdf"
-      ? { type: "document_url", document_url: dataUrl }
-      : { type: "image_url", image_url: dataUrl };
+      ? {
+          type: "input_file",
+          filename: "document.pdf",
+          file_data: dataUrl,
+          detail: "high",
+        }
+      : {
+          type: "input_image",
+          image_url: dataUrl,
+          detail: "high",
+        };
+  const providerRequestUrl = new URL("/openai/v1/responses", targetUrl);
   const providerRequestBody = JSON.stringify({
     model: deployment,
-    document,
+    store: false,
+    input: [
+      {
+        role: "user",
+        content: [
+          {
+            type: "input_text",
+            text:
+              "Transcribe all readable text from this medical document without " +
+              "summarizing, interpreting, correcting, or inferring information. " +
+              "Keep the original language, headings, lists, and table rows. " +
+              "Represent each source page in order as an item in `pages`, with " +
+              "its transcription in a `markdown` string. Mark unreadable text " +
+              "as [unclear]. Return only a JSON object shaped like " +
+              '{"pages":[{"markdown":"..."}]}.',
+          },
+          documentInput,
+        ],
+      },
+    ],
+    text: {
+      format: {
+        type: "json_object",
+      },
+    },
   });
   const requestPreparedAt = Date.now();
 
@@ -134,10 +182,10 @@ export async function POST(request: Request): Promise<Response> {
   for (let attempt = 0; attempt < 2; attempt += 1) {
     const providerAttemptStartedAt = Date.now();
     try {
-      providerResponse = await fetch(endpoint, {
+      providerResponse = await fetch(providerRequestUrl, {
         method: "POST",
         headers: {
-          [authHeader]: authScheme ? `${authScheme} ${apiKey}` : apiKey,
+          "api-key": apiKey,
           "Content-Type": "application/json",
         },
         body: providerRequestBody,
@@ -146,14 +194,14 @@ export async function POST(request: Request): Promise<Response> {
       });
     } catch {
       return jsonError(
-        "Could not reach the Foundry OCR endpoint. Check its URL and network access.",
+        "Could not reach the Azure OpenAI endpoint. Check its URL and network access.",
         502,
       );
     }
 
     if (!providerResponse.ok) {
       return jsonError(
-        `Foundry OCR returned HTTP ${providerResponse.status}. Check the target URI, key, and deployment name.`,
+        `Azure OpenAI returned HTTP ${providerResponse.status}. Check the endpoint, key, and deployment name.`,
         502,
       );
     }
@@ -161,7 +209,7 @@ export async function POST(request: Request): Promise<Response> {
     try {
       responseBody = await providerResponse.text();
     } catch {
-      return jsonError("Could not read the Foundry OCR response body.", 502);
+      return jsonError("Could not read the Azure OpenAI response body.", 502);
     }
     providerDurationMs += Date.now() - providerAttemptStartedAt;
 
@@ -176,7 +224,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   if (!providerResponse) {
-    return jsonError("Could not reach the Foundry OCR endpoint.", 502);
+    return jsonError("Could not reach the Azure OpenAI endpoint.", 502);
   }
   const contentType =
     providerResponse.headers.get("content-type")?.split(";")[0]?.trim() ??
@@ -186,14 +234,14 @@ export async function POST(request: Request): Promise<Response> {
   const trimmedResponseBody = responseBody.trim();
   if (!trimmedResponseBody || trimmedResponseBody === "null") {
     return jsonError(
-      `Foundry returned an empty/null response twice (HTTP ${providerResponse.status}, ${contentType}, content-length ${contentLength}). Check the full Target URI and deployment health.`,
+      `Azure OpenAI returned an empty/null response twice (HTTP ${providerResponse.status}, ${contentType}, content-length ${contentLength}). Check the endpoint and deployment health.`,
       502,
     );
   }
 
-  let providerResult: unknown;
+  let responseJson: unknown;
   try {
-    providerResult = JSON.parse(responseBody.replace(/^\uFEFF/, ""));
+    responseJson = JSON.parse(responseBody.replace(/^\uFEFF/, ""));
   } catch {
     const bodyStart = responseBody.trimStart();
     const bodyKind = !bodyStart
@@ -204,16 +252,25 @@ export async function POST(request: Request): Promise<Response> {
           ? "malformed JSON-like"
           : "plain text";
     return jsonError(
-      `Foundry OCR returned non-JSON content (HTTP ${providerResponse.status}, ${contentType}; ${responseBody.length} characters, ${bodyKind}). Check the exact deployment URI and request format.`,
+      `Azure OpenAI returned an invalid response (HTTP ${providerResponse.status}, ${contentType}; ${responseBody.length} characters, ${bodyKind}). Check the endpoint and deployment configuration.`,
       502,
     );
   }
 
-  if (
-    !isRecord(providerResult) ||
-    !isOcrPages(providerResult.pages)
-  ) {
-    return jsonError("Foundry OCR returned an unexpected response shape.", 502);
+  const outputText = getResponseText(responseJson);
+  if (!outputText) {
+    return jsonError("Azure OpenAI returned no transcription text.", 502);
+  }
+
+  let providerResult: unknown;
+  try {
+    providerResult = JSON.parse(outputText);
+  } catch {
+    return jsonError("Azure OpenAI returned non-JSON transcription text.", 502);
+  }
+
+  if (!isRecord(providerResult) || !isOcrPages(providerResult.pages)) {
+    return jsonError("Azure OpenAI returned an unexpected transcription shape.", 502);
   }
 
   const pages = providerResult.pages.map((page) => ({
@@ -226,18 +283,29 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const extractionStartedAt = Date.now();
+  const extraction = extractDischargeLetter(pages);
+  const extractionDurationMs = Date.now() - extractionStartedAt;
+  const requestCompletedAt = Date.now();
+  const timings = [
+    `upload;dur=${uploadCompletedAt - requestStartedAt}`,
+    `prepare;dur=${requestPreparedAt - uploadCompletedAt}`,
+    `azure-openai;dur=${providerDurationMs}`,
+    `extract;dur=${extractionDurationMs}`,
+    `total;dur=${requestCompletedAt - requestStartedAt}`,
+  ].join(", ");
+
   if (process.env.NODE_ENV === "development") {
-    console.info(
-      `[OCR timing] upload=${uploadCompletedAt - requestStartedAt}ms ` +
-        `prepare=${requestPreparedAt - uploadCompletedAt}ms ` +
-        `Foundry=${providerDurationMs}ms`,
-    );
+    console.info(`[OCR timing] ${timings}`);
   }
 
   return Response.json(
-    { ...extractDischargeLetter(pages), rawPages: pages },
+    { ...extraction, rawPages: pages },
     {
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "Server-Timing": timings,
+      },
     },
   );
 }

@@ -1,4 +1,9 @@
-import { extractDischargeLetter, type OcrPage } from "@/lib/paperbridge/extract-discharge-letter";
+import {
+  documentAnnotationFormat,
+  documentAnnotationPrompt,
+  extractDischargeLetter,
+  type OcrPage,
+} from "@/lib/paperbridge/extract-discharge-letter";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -125,6 +130,8 @@ export async function POST(request: Request): Promise<Response> {
   const providerRequestBody = JSON.stringify({
     model: deployment,
     document,
+    document_annotation_format: documentAnnotationFormat,
+    document_annotation_prompt: documentAnnotationPrompt,
   });
   const requestPreparedAt = Date.now();
 
@@ -235,7 +242,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   return Response.json(
-    { ...extractDischargeLetter(pages), rawPages: pages },
+    { ...extractDischargeLetter(pages, providerResult), rawPages: pages },
     {
       headers: { "Cache-Control": "no-store" },
     },

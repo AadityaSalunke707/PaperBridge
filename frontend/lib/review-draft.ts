@@ -152,3 +152,40 @@ export function toggleIncluded<T extends DiagnosisDraft | MedicationDraft>(item:
     manualFields: [...new Set([...item.manualFields, "included"])],
   };
 }
+
+/**
+ * Unticks the included items that came from the given documents (for
+ * example the pages of a different patient). Returns the ids it changed so
+ * the choice can be undone. This is not a doctor edit, so `manualFields` is
+ * left alone. Manual items without a source document are never touched.
+ */
+export function excludeDocumentItems(
+  draft: ReviewDraft,
+  documentIds: readonly string[],
+): { draft: ReviewDraft; changedIds: string[] } {
+  const out = new Set(documentIds);
+  const changedIds: string[] = [];
+  const leaveOut = <T extends DiagnosisDraft | MedicationDraft>(item: T): T => {
+    if (!item.included || !item.source.documentId || !out.has(item.source.documentId)) return item;
+    changedIds.push(item.id);
+    return { ...item, included: false };
+  };
+  return {
+    draft: {
+      diagnoses: draft.diagnoses.map(leaveOut),
+      medications: draft.medications.map(leaveOut),
+    },
+    changedIds,
+  };
+}
+
+/** Ticks again exactly the items `excludeDocumentItems` unticked. */
+export function restoreItems(draft: ReviewDraft, ids: readonly string[]): ReviewDraft {
+  const back = new Set(ids);
+  const restore = <T extends DiagnosisDraft | MedicationDraft>(item: T): T =>
+    back.has(item.id) ? { ...item, included: true } : item;
+  return {
+    diagnoses: draft.diagnoses.map(restore),
+    medications: draft.medications.map(restore),
+  };
+}

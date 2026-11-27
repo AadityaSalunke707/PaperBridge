@@ -42,10 +42,17 @@ import {
   type ExtractionWarning,
 } from "@/lib/extraction-results";
 import type { ExtractionResponse } from "@/lib/extraction-adapter";
-import type { PatientIdentityComparison } from "@/lib/patient-identity";
 import {
+  analyzePatientScope,
+  documentsOutsidePatient,
+  type PatientIdentityComparison,
+  type PatientScopeAnalysis,
+} from "@/lib/patient-identity";
+import {
+  excludeDocumentItems,
   newDiagnosis,
   newMedication,
+  restoreItems,
   saveFields,
   toggleIncluded,
   type DiagnosisDraft,
@@ -107,6 +114,14 @@ export function ExtractionResults({
     [response, documents],
   );
   const draft = clinical?.response === response ? clinical.draft : null;
+  const patientScope = useMemo(
+    () => (view ? analyzePatientScope(view.identity.documents) : null),
+    [view],
+  );
+  // null = not chosen yet; "all" = include everyone; otherwise the key of the one patient kept.
+  const [patientChoice, setPatientChoice] = useState<string | null>(null);
+  const leftOutIds = useRef<string[]>([]);
+  const mustChoosePatient = Boolean(patientScope?.needsChoice) && patientChoice === null;
   const approved = clinical && clinical.approval?.revision === clinical.revision ? clinical.approval : null;
   const approvalRevisionRef = useRef(approved?.revision ?? null);
   useEffect(() => {
@@ -144,6 +159,19 @@ export function ExtractionResults({
     setCopyFallback("");
     updateDraft(next);
     onDraftChange?.(next);
+  };
+  /** Applies "only this patient" / "include everyone", undoing the previous choice first. */
+  const choosePatient = (choice: string) => {
+    if (!draft || !patientScope) return;
+    let next = restoreItems(draft, leftOutIds.current);
+    leftOutIds.current = [];
+    if (choice !== "all") {
+      const result = excludeDocumentItems(next, documentsOutsidePatient(patientScope, choice));
+      next = result.draft;
+      leftOutIds.current = result.changedIds;
+    }
+    setPatientChoice(choice);
+    commit(next);
   };
   const saveDiagnosis = (edited: DiagnosisDraft) => {
     if (!draft) return;
@@ -346,6 +374,7 @@ export function ExtractionResults({
                 </li>
                 {view.documents.map((doc) => (
                   <DocumentRow key={doc.id} doc={doc} selected={activeDocumentId === doc.id}
+                    otherPatient={patientScope?.flaggedDocumentIds.includes(doc.id) ?? false}
                     onSelect={() => { setSelectedDocumentId(doc.id); closeSelector(); }}
                     onView={(button) => { selectorEyeRef.current = button; setSelectorPreview(doc); }}
                   />
@@ -361,7 +390,17 @@ export function ExtractionResults({
         <a href="#medications-heading" onClick={() => { if (medicationSectionRef.current) medicationSectionRef.current.open = true; }} className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Medications ({includedMedications.length})</a>
       </nav>
 
-      {(view.identity.status === "possible-mismatch" || view.identity.status === "unverified") && (
+      {patientScope?.needsChoice && (
+        <PatientScopeChoice
+          scope={patientScope} choice={patientChoice}
+          onChoose={choosePatient} onScanOther={onBackToDocuments}
+          documents={view.identity.documents} onViewDocument={(id) => {
+            const doc = view.documents.find((entry) => entry.id === id);
+            if (doc) setPreviewDoc(doc);
+          }}
+        />
+      )}
+      {view.identity.status === "unverified" && (
         <PatientIdentityCheck identity={view.identity} documents={view.documents} onViewDocument={setPreviewDoc} />
       )}
 
@@ -497,11 +536,11 @@ export function ExtractionResults({
             )}
             <label className="flex cursor-pointer items-start gap-3 text-sm leading-snug text-text-primary">
               <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-                checked={clinical?.confirmed ?? false} disabled={!finalText?.combinedText}
+                checked={clinical?.confirmed ?? false} disabled={!finalText?.combinedText || mustChoosePatient}
                 onChange={(event) => setConfirmed(event.target.checked)} />
               <span>I reviewed all included diagnoses and medications across every document, including those hidden by the filter, against the originals.</span>
             </label>
-            <Button type="button" className="min-h-12 w-full rounded-xl whitespace-normal" disabled={!clinical?.confirmed || !finalText?.combinedText}
+            <Button type="button" className="min-h-12 w-full rounded-xl whitespace-normal" disabled={!clinical?.confirmed || !finalText?.combinedText || mustChoosePatient}
               onClick={() => {
                 if (approve()) {
                   focusAfterApprove.current = true;
@@ -510,7 +549,8 @@ export function ExtractionResults({
               }}>
               Approve all included information
             </Button>
-            {!finalText?.combinedText && <p className="text-sm text-text-secondary">Select or add information before approving.</p>}
+            {mustChoosePatient && <p role="status" className="text-sm font-semibold text-danger-text">Choose which patient to include before approving.</p>}
+            {!mustChoosePatient && !finalText?.combinedText && <p className="text-sm text-text-secondary">Select or add information before approving.</p>}
           </>
         )}
       </div>
@@ -559,6 +599,70 @@ function ResultsHeader({ count, onBack, status = "draft" }: { count: number; onB
         {count} {count === 1 ? "document" : "documents"}
       </p>
     </header>
+  );
+}
+
+function PatientScopeChoice({
+  scope, choice, onChoose, onScanOther, documents, onViewDocument,
+}: {
+  documents: PatientIdentityComparison["documents"];
+  onViewDocument: (documentId: string) => void;
+  scope: PatientScopeAnalysis;
+  choice: string | null;
+  onChoose: (choice: string) => void;
+  onScanOther: () => void;
+}) {
+  const names = scope.groups.map((group) => group.name).join(", ");
+  const kept = scope.groups.find((group) => group.key === choice);
+  return (
+    <section className="mt-4 rounded-xl border border-danger-text/25 bg-danger-background px-3 py-3 text-danger-text" aria-labelledby="patient-scope-heading">
+      <div className="flex items-center gap-2">
+        <TriangleExclamationPoint aria-hidden="true" className="size-5 shrink-0" />
+        <h2 id="patient-scope-heading" className="font-semibold">Documents from more than one patient</h2>
+      </div>
+      {scope.mainName ? (
+        <p className="mt-2 text-sm leading-relaxed">
+          Most documents ({scope.groups[0].documentIds.length}) are for <strong>{scope.mainName}</strong>.{" "}
+          {scope.flaggedDocumentIds.length} {scope.flaggedDocumentIds.length === 1 ? "document looks" : "documents look"} like a different patient and {scope.flaggedDocumentIds.length === 1 ? "is" : "are"} marked red in the document list.
+        </p>
+      ) : (
+        <p className="mt-2 text-sm leading-relaxed">Names read: {names}. No patient has more documents than the others. Choose which one to review.</p>
+      )}
+      <details className="mt-2 border-t border-current/20 pt-1">
+        <summary className="flex min-h-11 cursor-pointer items-center text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2">Names read from each document</summary>
+        <ul className="flex flex-col gap-1 pb-1 text-sm">
+          {documents.map((doc) => (
+            <li key={doc.documentId} className="flex min-w-0 items-center gap-2">
+              <span className="min-w-0 flex-1 break-words [overflow-wrap:anywhere]">
+                {doc.documentName}: {doc.patientName ? doc.patientName.name : "name not identified"}
+              </span>
+              <Button type="button" variant="outline" className="min-h-11 shrink-0 rounded-lg" onClick={() => onViewDocument(doc.documentId)} aria-label={`Preview ${doc.documentName}`}>Preview</Button>
+            </li>
+          ))}
+        </ul>
+      </details>
+      {choice === null ? (
+        <div className="mt-3 flex flex-col gap-2">
+          {scope.groups.map((group, index) => (
+            <Button key={group.key} type="button" variant={index === 0 && scope.mainKey ? "default" : "outline"}
+              className="min-h-12 w-full rounded-xl whitespace-normal [overflow-wrap:anywhere]" onClick={() => onChoose(group.key)}>
+              Only {group.name}
+            </Button>
+          ))}
+          <Button type="button" variant="outline" className="min-h-12 w-full rounded-xl" onClick={() => onChoose("all")}>Include everyone</Button>
+          <Button type="button" variant="ghost" className="min-h-12 w-full rounded-xl" onClick={onScanOther}>Scan other pages</Button>
+        </div>
+      ) : (
+        <div className="mt-3 flex flex-wrap items-center gap-2">
+          <p role="status" className="min-w-0 flex-1 text-sm font-semibold">
+            {kept ? `Only ${kept.name} is included.` : "Everyone is included."}
+          </p>
+          <Button type="button" variant="outline" className="min-h-11 rounded-xl" onClick={() => onChoose(choice === "all" && scope.mainKey ? scope.mainKey : "all")}>
+            {choice === "all" ? (scope.mainName ? `Only ${scope.mainName}` : "Change") : "Include everyone"}
+          </Button>
+        </div>
+      )}
+    </section>
   );
 }
 
@@ -693,14 +797,16 @@ function scrollToId(id: string) {
 
 /* ---------- documents ---------- */
 
-function DocumentRow({ doc, selected, onSelect, onView }: {
+function DocumentRow({ doc, selected, otherPatient = false, onSelect, onView }: {
   doc: DocumentSummary;
   selected: boolean;
+  /** Its patient name differs from the main patient's: marked red. */
+  otherPatient?: boolean;
   onSelect: () => void;
   onView: (button: HTMLButtonElement) => void;
 }) {
   return (
-    <li className="min-w-0 rounded-xl border border-border bg-surface p-2">
+    <li className={`min-w-0 rounded-xl border p-2 ${otherPatient ? "border-danger-text/40 bg-danger-background" : "border-border bg-surface"}`}>
       <div className="flex min-w-0 items-center gap-1">
         <Button type="button" variant="ghost" aria-pressed={selected} onClick={onSelect}
           className="h-auto min-h-11 min-w-0 flex-1 justify-start gap-2 px-2 py-2 text-left whitespace-normal"
@@ -712,6 +818,7 @@ function DocumentRow({ doc, selected, onSelect, onView }: {
               {documentStatusLabel(doc.status)}
               {typeof doc.pageCount === "number" ? ` · ${doc.pageCount} page${doc.pageCount === 1 ? "" : "s"}` : ""}
             </span>
+            {otherPatient && <span className="mt-1 block text-xs font-semibold text-danger-text">Different patient name</span>}
           </span>
           {selected && <Check aria-hidden="true" className="size-5 shrink-0 text-primary" />}
         </Button>

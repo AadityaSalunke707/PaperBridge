@@ -41,7 +41,7 @@ const sectionHeaders: Array<{ name: SectionName; pattern: RegExp }> = [
   },
 ];
 
-const ocrUncertaintyPattern =
+export const ocrUncertaintyPattern =
   /\b(?:unreadable|illegible|unclear|uncertain|unleserlich|unklar|unsicher|nicht lesbar|nicht erkennbar)\b|�/i;
 const uncertaintyMarkerOnlyPattern =
   /^\s*(?:[\[({]\s*)?(?:unreadable|illegible|unclear|uncertain|unleserlich|unklar|unsicher|nicht\s+lesbar|nicht\s+erkennbar|�)(?:\s*[\])}])?\s*[.!?]?\s*$/i;

@@ -9,11 +9,10 @@ import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
 import type { ExtractionAdapter, ExtractionResponse } from "@/lib/extraction-adapter";
+import { httpExtractionAdapter } from "@/lib/http-extraction-adapter";
+import type { ReviewData } from "@/types/extraction";
 
 type Phase = "processing" | "success" | "error";
-
-/** Safe, human message — never raw server responses or patient data. */
-const SAFE_ERROR = "We couldn’t process your documents.";
 
 /**
  * Extraction waiting screen. Starts extraction through a typed
@@ -33,9 +32,9 @@ export function ExtractionProcessing({
   onComplete?: (response: ExtractionResponse) => void;
 }) {
   const router = useRouter();
-  const { documents } = usePatientSession();
+  const { documents, setReview } = usePatientSession();
 
-  const resolvedAdapter: ExtractionAdapter = adapter ?? notConnectedAdapter;
+  const resolvedAdapter: ExtractionAdapter = adapter ?? httpExtractionAdapter;
 
   const [phase, setPhase] = useState<Phase>("processing");
 
@@ -50,10 +49,14 @@ export function ExtractionProcessing({
   const adapterRef = useRef(resolvedAdapter);
   const documentsRef = useRef(documents);
   const onCompleteRef = useRef(onComplete);
+  const setReviewRef = useRef(setReview);
+  const routerRef = useRef(router);
 
   useEffect(() => { adapterRef.current = resolvedAdapter; }, [resolvedAdapter]);
   useEffect(() => { documentsRef.current = documents; }, [documents]);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
+  useEffect(() => { setReviewRef.current = setReview; }, [setReview]);
+  useEffect(() => { routerRef.current = router; }, [router]);
 
   const start = useCallback(async (attemptId: number) => {
     if (activeAttemptRef.current !== null) return; // no duplicate submissions
@@ -68,7 +71,10 @@ export function ExtractionProcessing({
 
       if (outcome.status === "success") {
         onCompleteRef.current?.(outcome.response);
+        // Hand verified data to the review screen (memory only).
+        setReviewRef.current(outcome.response as ReviewData);
         setPhase("success");
+        routerRef.current.replace("/review");
       } else {
         setPhase("error"); // single honest failure; no partial success
       }
@@ -219,8 +225,7 @@ function SuccessView() {
         Extraction complete
       </h1>
       <p className="mt-2 text-base leading-relaxed text-text-secondary">
-        The extraction response was returned. The clinical review screen
-        will be connected next. Nothing has been approved or saved.
+        Opening the review screen. Nothing has been approved or saved.
       </p>
     </section>
   );
@@ -270,9 +275,3 @@ function Spinner() {
     />
   );
 }
-
-/** Used when no backend adapter is injected; honest failure, no fake success. */
-const notConnectedAdapter: ExtractionAdapter = {
-  supportsCancellation: false,
-  extract: () => Promise.resolve({ status: "failure", message: SAFE_ERROR }),
-};

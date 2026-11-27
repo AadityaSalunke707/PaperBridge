@@ -1,11 +1,16 @@
 "use client";
 
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import { createContext, useContext, useMemo, useState, type ReactNode } from "react";
 
 import { useDocumentSelection } from "@/hooks/use-document-selection";
+import type { ReviewData } from "@/types/extraction";
 
 /** Shared in-memory patient session (no persistence). */
-export type PatientSessionValue = ReturnType<typeof useDocumentSelection>;
+export type PatientSessionValue = ReturnType<typeof useDocumentSelection> & {
+  /** Verified extraction awaiting human review. Memory only. */
+  review: ReviewData | null;
+  setReview: (data: ReviewData | null) => void;
+};
 
 const PatientSessionContext = createContext<PatientSessionValue | null>(null);
 
@@ -16,7 +21,11 @@ const PatientSessionContext = createContext<PatientSessionValue | null>(null);
  */
 export function PatientSessionProvider({ children }: { children: ReactNode }) {
   const session = useDocumentSelection();
-  const value = useMemo(() => session, [session]);
+  const [review, setReview] = useState<ReviewData | null>(null);
+  const value = useMemo(
+    () => ({ ...session, review, setReview }),
+    [session, review],
+  );
 
   return (
     <PatientSessionContext.Provider value={value}>

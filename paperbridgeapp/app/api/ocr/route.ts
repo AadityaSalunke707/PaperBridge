@@ -1,4 +1,7 @@
 import { extractDischargeLetter, type OcrPage } from "@/lib/paperbridge/extract-discharge-letter";
+import { verifyExtraction } from "@/lib/paperbridge/verify-extraction";
+
+declare const process: { env: Record<string, string | undefined> };
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -46,6 +49,15 @@ function isOcrPage(value: unknown): value is OcrPage {
 
 function isOcrPages(value: unknown): value is OcrPage[] {
   return Array.isArray(value) && value.every(isOcrPage);
+}
+
+function encodeBase64(bytes: Uint8Array): string {
+  let binary = "";
+  const chunkSize = 0x8000;
+  for (let offset = 0; offset < bytes.length; offset += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(offset, offset + chunkSize));
+  }
+  return btoa(binary);
 }
 
 export async function POST(request: Request): Promise<Response> {
@@ -105,18 +117,18 @@ export async function POST(request: Request): Promise<Response> {
     return jsonError("MISTRAL_OCR_ENDPOINT must be a valid HTTPS URL.", 503);
   }
 
-  let fileBytes: Uint8Array;
+  let fileBuffer: Uint8Array;
   try {
-    fileBytes = new Uint8Array(await file.arrayBuffer());
+    fileBuffer = new Uint8Array(await file.arrayBuffer());
   } catch {
     return jsonError("Could not read the uploaded document.", 400);
   }
-  const mimeType = detectSupportedMimeType(fileBytes);
+  const mimeType = detectSupportedMimeType(fileBuffer);
   if (!mimeType) {
     return jsonError("Only valid PDF, JPEG, and PNG files are supported.", 415);
   }
 
-  const base64Document = Buffer.from(fileBytes).toString("base64");
+  const base64Document = encodeBase64(fileBuffer);
   const dataUrl = `data:${mimeType};base64,${base64Document}`;
   const document =
     mimeType === "application/pdf"
@@ -125,6 +137,8 @@ export async function POST(request: Request): Promise<Response> {
   const providerRequestBody = JSON.stringify({
     model: deployment,
     document,
+    // We only use the markdown text; skip returning embedded images.
+    include_image_base64: false,
   });
   const requestPreparedAt = Date.now();
 
@@ -234,8 +248,19 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  // Parse, then run the deterministic safety rules. If verification fails
+  // we return an error rather than unchecked data.
+  let extraction: ReturnType<typeof extractDischargeLetter>;
+  let verification: ReturnType<typeof verifyExtraction>;
+  try {
+    extraction = extractDischargeLetter(pages);
+    verification = verifyExtraction(extraction);
+  } catch {
+    return jsonError("Could not verify the extracted data. Please try again.", 500);
+  }
+
   return Response.json(
-    { ...extractDischargeLetter(pages), rawPages: pages },
+    { ...extraction, verification, rawPages: pages },
     {
       headers: { "Cache-Control": "no-store" },
     },

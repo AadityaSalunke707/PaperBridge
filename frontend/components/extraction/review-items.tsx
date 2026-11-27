@@ -34,7 +34,7 @@ const diagnosisFields: (keyof DiagnosisFields)[] = [
   "name", "dateDiagnosed", "status", "statusText", "severity", "icdCode",
 ];
 const medicationFields: (keyof MedicationFields)[] = [
-  "ingredient", "product", "strength", "dose", "route", "form",
+  "ingredient", "product", "dose", "route", "form",
   "frequency", "status", "statusText", "specialInstructions",
 ];
 export { diagnosisFields, medicationFields };
@@ -195,7 +195,6 @@ export function MedicationCard({
       </div>
       <div className="mt-2 space-y-1 text-sm leading-relaxed text-text-primary">
         {item.ingredient && item.product && <p className="break-words">Active ingredient: {item.ingredient}</p>}
-        {item.strength && <p className="break-words">Strength: {item.strength}</p>}
         {item.dose && <p className="break-words">Dose: {item.dose}</p>}
         {item.frequency && <p className="whitespace-pre-wrap break-words">Frequency: {item.frequency}</p>}
         {item.specialInstructions && <p className="whitespace-pre-wrap break-words">Instructions: {item.specialInstructions}</p>}
@@ -203,18 +202,12 @@ export function MedicationCard({
       {item.sourceWording && (
         <div className="mt-2 text-sm leading-relaxed text-text-secondary">
           <p className="whitespace-pre-wrap break-words">Source wording: {item.sourceWording}</p>
-          {item.extractedMgMatch && (
-            <p className="mt-1 break-words text-warning-text">
-              Extracted mg match: {item.extractedMgMatch}. The extraction cannot reliably tell strength from administered dose; check the source before entering either field.
-            </p>
-          )}
         </div>
       )}
       <div id={`${item.id}-details`} hidden={!expanded} className="mt-4 border-t border-border pt-4">
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Detail label="Active ingredient (Wirkstoff)" text={item.ingredient} />
           <Detail label="Product name" text={item.product} />
-          <Detail label="Strength" text={item.strength} />
           <Detail label="Dose per administration" text={item.dose} />
           <Detail label="Route / how taken" text={item.route} />
           <Detail label="Form" text={item.form} />
@@ -347,7 +340,6 @@ export function MedicationEditor({
       </fieldset>
       <fieldset className="flex flex-col gap-4 border-t border-border pt-4">
         <legend className="text-base font-semibold text-text-primary">Dose and administration</legend>
-        <InputField label="Strength" text={draft.strength} onChange={(text) => update("strength", text)} placeholder="e.g. 10 mg per tablet, if stated" />
         <InputField label="Dose per administration" text={draft.dose} onChange={(text) => update("dose", text)} placeholder="e.g. 1/2 tablet, if stated" />
         <InputField label="Route / how taken" text={draft.route} onChange={(text) => update("route", text)} />
         <InputField label="Form" text={draft.form} onChange={(text) => update("form", text)} />
@@ -361,7 +353,6 @@ export function MedicationEditor({
       {draft.sourceWording && (
         <div className="rounded-xl bg-surface-subtle p-3 text-sm leading-relaxed text-text-secondary break-words">
           <p>Original wording: {draft.sourceWording}</p>
-          {draft.extractedMgMatch && <p className="mt-2">Unclassified mg match: {draft.extractedMgMatch}. Check whether it is strength or dose.</p>}
         </div>
       )}
     </ReviewEditorShell>

@@ -1,7 +1,7 @@
 import type {
   BatchExtractionResponse,
+  DiagnosisEntry,
   DocumentExtractionResult,
-  EvidenceEntry,
   ExtractionResponse,
   MedicationEntry,
   OcrSuccessResponse,
@@ -26,12 +26,13 @@ import type { SelectedDocument } from "@/types/documents";
  * `lib/paperbridge/extract-discharge-letter.ts`):
  *   per-document `POST /api/ocr` →
  *   { diagnoses, allergies, medications, flags, pageCount, rawPages }
- *   diagnoses/allergies: { text, page }
- *   medications: { text, page, substance, strengthMg, schedule }
- *   `strengthMg` = original "…mg" match only; `text` keeps full wording.
+ *   diagnoses: { text, page, name, diagnosedAt, status, severity, icdCode }
+ *   allergies: { text, page }
+ *   medications: { text, page, substance, dosage, dosageUnit, administration,
+ *                  frequency, timing, status, specialInstructions }
  * Patient names are conservatively parsed from OCR text; identity is not
- * verified. NO document date, NO clinical status/qualifier,
- * NO medication form/product-name mapping, NO source quote/coordinates,
+ * verified. NO document date, NO medication form/product-name mapping,
+ * NO source coordinates,
  * NO confidence score, NO conflict detection, NO cross-document match.
  */
 
@@ -52,7 +53,12 @@ export type ExtractionWarning = {
 
 export type DiagnosisItem = {
   id: string;
+  /** Concise diagnosis name for the card title. */
   description: string;
+  diagnosedAt: string | null;
+  status: string | null;
+  severity: string | null;
+  icdCode: string | null;
   page?: number;
   sourceDocumentId?: string;
   sourceName?: string;
@@ -60,23 +66,26 @@ export type DiagnosisItem = {
   sourceDate?: string;
 };
 
-export type MedicationMissingField = "ingredient" | "strength" | "instructions";
-
 export type MedicationItem = {
   id: string;
   /** Original full wording, preserved. */
   text: string;
   /** Active ingredient / substance; null = not identified. */
   substance: string | null;
-  /** Original strength match incl. unit (backend `strengthMg`); NOT converted. */
-  strength: string | null;
-  /** Original administration instructions; null = not identified. */
+  /** Dose amount and unit from structured extraction. */
+  dosage: string | null;
+  dosageUnit: string | null;
+  administration: string | null;
+  frequency: string | null;
+  timing: string | null;
+  status: string | null;
+  specialInstructions: string | null;
+  /** Legacy schedule field retained for older API responses. */
   schedule: string | null;
   page?: number;
   sourceDocumentId?: string;
   sourceName?: string;
   sourceDate?: string;
-  missingFields: MedicationMissingField[];
 };
 
 export type DocumentStatus =
@@ -278,10 +287,14 @@ export function toExtractionResultsView(
 
     if (!body) return;
 
-    body.diagnoses.forEach((e: EvidenceEntry, i: number) => {
+    body.diagnoses.forEach((e: DiagnosisEntry, i: number) => {
       diagnoses.push({
         id: `${sourceDocumentId ?? docIndex}-diagnosis-${i}`,
-        description: e.text, // preserve wording; no status inference
+        description: e.name?.trim() ?? "",
+        diagnosedAt: e.diagnosedAt,
+        status: e.status,
+        severity: e.severity,
+        icdCode: e.icdCode,
         page: asPage(e.page),
         sourceDocumentId,
         sourceName,
@@ -289,21 +302,21 @@ export function toExtractionResultsView(
     });
 
     body.medications.forEach((m: MedicationEntry, i: number) => {
-      const missingFields: MedicationMissingField[] = [];
-      if (!m.substance || !m.substance.trim()) missingFields.push("ingredient");
-      if (!m.strengthMg || !m.strengthMg.trim()) missingFields.push("strength");
-      if (!m.schedule || !m.schedule.trim()) missingFields.push("instructions");
-
       medications.push({
         id: `${sourceDocumentId ?? docIndex}-medication-${i}`,
         text: m.text,
         substance: m.substance && m.substance.trim() ? m.substance : null,
-        strength: m.strengthMg && m.strengthMg.trim() ? m.strengthMg : null, // not converted
+        dosage: m.dosage,
+        dosageUnit: m.dosageUnit,
+        administration: m.administration,
+        frequency: m.frequency,
+        timing: m.timing,
+        status: m.status,
+        specialInstructions: m.specialInstructions,
         schedule: m.schedule && m.schedule.trim() ? m.schedule : null,
         page: asPage(m.page),
         sourceDocumentId,
         sourceName,
-        missingFields, // "not identified"; NOT "unreadable"
       });
     });
 
@@ -370,7 +383,8 @@ function isNonActionableFlag(flag: string): boolean {
   return flag === "Review every extracted item against the original letter before use. OCR confidence scores are not available." ||
     flag === "No diagnosis entries were detected. Check the original letter." ||
     flag === "No medication entries were detected. Check the original letter." ||
-    flag === "No allergy information was detected. This does not mean the patient has no allergies; check the original letter.";
+    flag === "No allergy information was detected. This does not mean the patient has no allergies; check the original letter." ||
+    /^(?:Medication|Diagnosis) entry on page \d+ has no detected /i.test(flag);
 }
 
 function dedupeWarnings(warnings: ExtractionWarning[]): ExtractionWarning[] {

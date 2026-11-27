@@ -1,4 +1,9 @@
-import { extractDischargeLetter, type OcrPage } from "@/lib/paperbridge/extract-discharge-letter";
+import {
+  extractDischargeLetter,
+  structuredExtractionPrompt,
+  structuredExtractionSchema,
+  type OcrPage,
+} from "@/lib/paperbridge/extract-discharge-letter";
 
 const MAX_FILE_BYTES = 20 * 1024 * 1024;
 
@@ -65,6 +70,31 @@ function getResponseText(value: unknown): string | null {
   });
   return text.length ? text.join("") : null;
 }
+
+const responseTextFormat = {
+  type: "json_schema",
+  name: "discharge_letter_extraction",
+  strict: true,
+  schema: {
+    type: "object",
+    properties: {
+      pages: {
+        type: "array",
+        items: {
+          type: "object",
+          properties: {
+            markdown: { type: "string" },
+          },
+          required: ["markdown"],
+          additionalProperties: false,
+        },
+      },
+      ...structuredExtractionSchema.properties,
+    },
+    required: ["pages", ...structuredExtractionSchema.required],
+    additionalProperties: false,
+  },
+};
 
 export async function POST(request: Request): Promise<Response> {
   const requestStartedAt = Date.now();
@@ -156,13 +186,11 @@ export async function POST(request: Request): Promise<Response> {
           {
             type: "input_text",
             text:
-              "Transcribe all readable text from this medical document without " +
-              "summarizing, interpreting, correcting, or inferring information. " +
-              "Keep the original language, headings, lists, and table rows. " +
-              "Represent each source page in order as an item in `pages`, with " +
-              "its transcription in a `markdown` string. Mark unreadable text " +
-              "as [unclear]. Return only a JSON object shaped like " +
-              '{"pages":[{"markdown":"..."}]}.',
+              "Transcribe all readable text from every page without summarizing " +
+              "or changing its meaning. Preserve the original language, headings, " +
+              "lists, and table rows. Put each page's transcription in " +
+              "`pages[].markdown` and mark unreadable text as [unclear].\n\n" +
+              structuredExtractionPrompt,
           },
           documentInput,
         ],
@@ -170,7 +198,7 @@ export async function POST(request: Request): Promise<Response> {
     ],
     text: {
       format: {
-        type: "json_object",
+        ...responseTextFormat,
       },
     },
   });
@@ -284,7 +312,7 @@ export async function POST(request: Request): Promise<Response> {
   }
 
   const extractionStartedAt = Date.now();
-  const extraction = extractDischargeLetter(pages);
+  const extraction = extractDischargeLetter(pages, providerResult);
   const extractionDurationMs = Date.now() - extractionStartedAt;
   const requestCompletedAt = Date.now();
   const timings = [

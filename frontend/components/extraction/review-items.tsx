@@ -34,7 +34,7 @@ const diagnosisFields: (keyof DiagnosisFields)[] = [
   "name", "dateDiagnosed", "status", "statusText", "severity", "icdCode",
 ];
 const medicationFields: (keyof MedicationFields)[] = [
-  "ingredient", "product", "strength", "dose", "route", "form",
+  "ingredient", "product", "dose", "route", "form",
   "frequency", "status", "statusText", "specialInstructions",
 ];
 export { diagnosisFields, medicationFields };
@@ -97,11 +97,6 @@ export function DiagnosisCard({
   const status = item.status
     ? item.status === "other" ? item.statusText.trim() || "Other" : diagnosisStatuses[item.status]
     : item.statusText;
-  const missing = [
-    !item.dateDiagnosed.trim() && "Date",
-    !item.severity.trim() && "severity",
-    !item.icdCode.trim() && "ICD code",
-  ].filter((field): field is string => Boolean(field));
   return (
     <li id={item.id} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
       <p className="break-words text-base font-semibold text-text-primary">{value(item.name)}</p>
@@ -112,11 +107,6 @@ export function DiagnosisCard({
         {!item.included && <StatusBadge label="Excluded" />}
       </div>
       {item.dateDiagnosed && <p className="mt-2 text-sm text-text-secondary">Date diagnosed: <span className="text-text-primary">{item.dateDiagnosed}</span></p>}
-      {missing.length > 0 && (
-        <p className="mt-2 text-sm leading-relaxed text-text-secondary">
-          {missing.join(", ")} not identified.
-        </p>
-      )}
       {item.original && item.manualFields.includes("name") && (
         <p className="mt-3 break-words rounded-xl bg-surface-subtle p-3 text-sm text-text-secondary">
           Original extracted diagnosis: {item.original.description}
@@ -169,7 +159,6 @@ export function MedicationCard({
       <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
         <Detail label="Active ingredient (Wirkstoff)" text={item.ingredient} />
         <Detail label="Product name" text={item.product} />
-        <Detail label="Strength" text={item.strength} />
         <Detail label="Dose per administration" text={item.dose} />
         <Detail label="Route / how taken" text={item.route} />
         <Detail label="Form" text={item.form} />
@@ -181,11 +170,6 @@ export function MedicationCard({
         <div className="mt-4 rounded-xl bg-surface-subtle p-3">
           <p className="text-xs font-medium text-text-secondary">Original medication wording</p>
           <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-text-primary">{item.sourceWording}</p>
-          {item.extractedMgMatch && (
-            <p className="mt-2 break-words text-xs leading-relaxed text-text-secondary">
-              Extracted mg match: {item.extractedMgMatch}. The extraction cannot reliably tell strength from administered dose; check the source before entering either field.
-            </p>
-          )}
         </div>
       )}
       <Source source={item.source} origin={item.origin} documents={documents} onView={onViewSource} />
@@ -315,7 +299,6 @@ export function MedicationEditor({
       </fieldset>
       <fieldset className="flex flex-col gap-4 border-t border-border pt-4">
         <legend className="text-base font-semibold text-text-primary">Dose and administration</legend>
-        <InputField label="Strength" text={draft.strength} onChange={(text) => update("strength", text)} placeholder="e.g. 10 mg per tablet, if stated" />
         <InputField label="Dose per administration" text={draft.dose} onChange={(text) => update("dose", text)} placeholder="e.g. 1/2 tablet, if stated" />
         <InputField label="Route / how taken" text={draft.route} onChange={(text) => update("route", text)} />
         <InputField label="Form" text={draft.form} onChange={(text) => update("form", text)} />
@@ -329,7 +312,6 @@ export function MedicationEditor({
       {draft.sourceWording && (
         <div className="rounded-xl bg-surface-subtle p-3 text-sm leading-relaxed text-text-secondary break-words">
           <p>Original wording: {draft.sourceWording}</p>
-          {draft.extractedMgMatch && <p className="mt-2">Unclassified mg match: {draft.extractedMgMatch}. Check whether it is strength or dose.</p>}
         </div>
       )}
     </ReviewEditorShell>

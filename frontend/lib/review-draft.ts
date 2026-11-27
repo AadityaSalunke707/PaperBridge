@@ -27,7 +27,6 @@ export type DiagnosisFields = {
 export type MedicationFields = {
   ingredient: string;
   product: string;
-  strength: string;
   dose: string;
   route: string;
   form: string;
@@ -52,8 +51,6 @@ export type DiagnosisDraft = ReviewEntry<DiagnosisFields, DiagnosisItem>;
 export type MedicationDraft = ReviewEntry<MedicationFields, MedicationItem> & {
   /** Full medication statement, untouched even when individual fields change. */
   sourceWording: string;
-  /** Backend mg regex match: not reliably distinguishable from administered dose. */
-  extractedMgMatch: string;
 };
 export type ReviewDraft = {
   diagnoses: DiagnosisDraft[];
@@ -65,11 +62,11 @@ export function toReviewDraft(view: ExtractionResultsView): ReviewDraft {
     diagnoses: view.diagnoses.map((item) => ({
       id: item.id,
       name: item.description ?? "",
-      dateDiagnosed: "",
+      dateDiagnosed: item.diagnosedAt ?? "",
       status: "",
-      statusText: "",
-      severity: "",
-      icdCode: "",
+      statusText: item.status ?? "",
+      severity: item.severity ?? "",
+      icdCode: item.icdCode ?? "",
       source: sourceOf(item),
       original: item,
       origin: "extracted",
@@ -80,17 +77,17 @@ export function toReviewDraft(view: ExtractionResultsView): ReviewDraft {
       id: item.id,
       ingredient: item.substance ?? "",
       product: "",
-      strength: "",
-      dose: "",
-      route: "",
+      dose: [item.dosage, item.dosageUnit].filter(Boolean).join(" "),
+      route: item.administration ?? "",
       form: "",
-      // Backend `schedule` is a schedule fragment; retain exactly.
-      frequency: item.schedule ?? "",
+      frequency:
+        [item.frequency, item.timing].filter(Boolean).join("; ") ||
+        item.schedule ||
+        "",
       status: "",
-      statusText: "",
-      specialInstructions: "",
+      statusText: item.status ?? "",
+      specialInstructions: item.specialInstructions ?? "",
       sourceWording: item.text ?? "",
-      extractedMgMatch: item.strength ?? "",
       source: sourceOf(item),
       original: item,
       origin: "extracted",
@@ -119,9 +116,9 @@ export function newDiagnosis(id: string): DiagnosisDraft {
 
 export function newMedication(id: string): MedicationDraft {
   return {
-    id, ingredient: "", product: "", strength: "", dose: "",
+    id, ingredient: "", product: "", dose: "",
     route: "", form: "", frequency: "", status: "", statusText: "",
-    specialInstructions: "", sourceWording: "", extractedMgMatch: "", source: {},
+    specialInstructions: "", sourceWording: "", source: {},
     original: null, origin: "manual", included: true, manualFields: [],
   };
 }

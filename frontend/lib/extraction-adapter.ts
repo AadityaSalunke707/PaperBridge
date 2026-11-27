@@ -12,13 +12,26 @@ import type { SelectedDocument } from "@/types/documents";
 
 /** Backend `POST /api/ocr` response (see backend extract-discharge-letter). */
 export type EvidenceEntry = { text: string; page: number };
+export type DiagnosisEntry = EvidenceEntry & {
+  name: string | null;
+  diagnosedAt: string | null;
+  status: string | null;
+  severity: string | null;
+  icdCode: string | null;
+};
 export type MedicationEntry = EvidenceEntry & {
   substance: string | null;
-  strengthMg: string | null;
+  dosage: string | null;
+  dosageUnit: string | null;
+  administration: string | null;
+  frequency: string | null;
+  timing: string | null;
+  status: string | null;
+  specialInstructions: string | null;
   schedule: string | null;
 };
 export type DischargeExtraction = {
-  diagnoses: EvidenceEntry[];
+  diagnoses: DiagnosisEntry[];
   allergies: EvidenceEntry[];
   medications: MedicationEntry[];
   flags: string[];

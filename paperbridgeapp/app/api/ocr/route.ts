@@ -226,18 +226,29 @@ export async function POST(request: Request): Promise<Response> {
     );
   }
 
+  const extractionStartedAt = Date.now();
+  const extraction = extractDischargeLetter(pages);
+  const extractionDurationMs = Date.now() - extractionStartedAt;
+  const requestCompletedAt = Date.now();
+  const timings = [
+    `upload;dur=${uploadCompletedAt - requestStartedAt}`,
+    `prepare;dur=${requestPreparedAt - uploadCompletedAt}`,
+    `foundry;dur=${providerDurationMs}`,
+    `extract;dur=${extractionDurationMs}`,
+    `total;dur=${requestCompletedAt - requestStartedAt}`,
+  ].join(", ");
+
   if (process.env.NODE_ENV === "development") {
-    console.info(
-      `[OCR timing] upload=${uploadCompletedAt - requestStartedAt}ms ` +
-        `prepare=${requestPreparedAt - uploadCompletedAt}ms ` +
-        `Foundry=${providerDurationMs}ms`,
-    );
+    console.info(`[OCR timing] ${timings}`);
   }
 
   return Response.json(
-    { ...extractDischargeLetter(pages), rawPages: pages },
+    { ...extraction, rawPages: pages },
     {
-      headers: { "Cache-Control": "no-store" },
+      headers: {
+        "Cache-Control": "no-store",
+        "Server-Timing": timings,
+      },
     },
   );
 }

@@ -1,19 +1,19 @@
 "use client";
 
-import { useMemo, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 
 import {
   ArrowLeft,
   Check,
   ChevronDown,
   CircleExclamationPoint,
+  ClipboardCopy,
   Eye,
   FileText,
   TriangleExclamationPoint,
 } from "lucide-react";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
-import { ApprovalFlow } from "@/components/extraction/approval-flow";
 import { SourcePreview } from "@/components/extraction/source-preview";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { usePatientSession } from "@/components/session/patient-session-provider";
@@ -87,23 +87,44 @@ export function ExtractionResults({
     | null
   >(null);
   const { clinical, updateDraft, setConfirmed, approve } = usePatientSession();
-  const [screen, setScreen] = useState<"review" | "approved">("review");
-  const reviewScroll = useRef(0);
+  const [hasApprovedOnce, setHasApprovedOnce] = useState(() => Boolean(clinical?.approval));
+  const [copied, setCopied] = useState<"diagnoses" | "medications" | "all" | null>(null);
+  const [copyError, setCopyError] = useState("");
+  const [copyFallback, setCopyFallback] = useState("");
+  const [actionHeight, setActionHeight] = useState(0);
+  const actionBarRef = useRef<HTMLDivElement>(null);
+  const copyButtonRef = useRef<HTMLButtonElement>(null);
+  const focusAfterApprove = useRef(false);
+  const copyTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
   const diagnosisSectionRef = useRef<HTMLDetailsElement>(null);
   const medicationSectionRef = useRef<HTMLDetailsElement>(null);
-  const returnToReview = (section?: string) => {
-    setScreen("review");
-    requestAnimationFrame(() => {
-      if (section) scrollToId(section);
-      else window.scrollTo(0, reviewScroll.current);
-    });
-  };
 
   const view = useMemo(
     () => safeView(response, documents),
     [response, documents],
   );
   const draft = clinical?.response === response ? clinical.draft : null;
+  const approved = clinical && clinical.approval?.revision === clinical.revision ? clinical.approval : null;
+  const approvalRevisionRef = useRef(approved?.revision ?? null);
+  useEffect(() => {
+    approvalRevisionRef.current = approved?.revision ?? null;
+  }, [approved]);
+  useEffect(() => {
+    const bar = actionBarRef.current;
+    if (!bar) return;
+    const observer = new ResizeObserver(() => setActionHeight(bar.getBoundingClientRect().height));
+    observer.observe(bar);
+    return () => observer.disconnect();
+  }, [view]);
+  useEffect(() => {
+    if (approved && focusAfterApprove.current) {
+      focusAfterApprove.current = false;
+      copyButtonRef.current?.focus({ preventScroll: true });
+    }
+  }, [approved]);
+  useEffect(() => () => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+  }, []);
   const closeSelector = () => {
     setFilterOpen(false);
     setSelectorPreview(null);
@@ -114,6 +135,10 @@ export function ExtractionResults({
   };
 
   const commit = (next: ReviewDraft) => {
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    setCopied(null);
+    setCopyError("");
+    setCopyFallback("");
     updateDraft(next);
     onDraftChange?.(next);
   };
@@ -179,14 +204,23 @@ export function ExtractionResults({
     if (source) item.source = { documentId: source.id, documentName: source.name };
     setEditing({ kind: "medication", item, isNew: true });
   };
-
-  if (screen === "approved" && view && clinical && clinical.approval?.revision === clinical.revision) {
-    return <ApprovalFlow
-      documents={view.documents}
-      onReview={returnToReview} onViewSource={setPreviewDoc}
-      previewDoc={previewDoc} onClosePreview={() => setPreviewDoc(null)}
-    />;
-  }
+  const copy = async (kind: "diagnoses" | "medications" | "all", text: string) => {
+    if (!approved || !text) return;
+    if (copyTimer.current) clearTimeout(copyTimer.current);
+    setCopied(null);
+    setCopyError("");
+    setCopyFallback("");
+    try {
+      await navigator.clipboard.writeText(text);
+      if (approvalRevisionRef.current !== approved.revision) return;
+      setCopied(kind);
+      copyTimer.current = setTimeout(() => setCopied(null), 2200);
+    } catch {
+      if (approvalRevisionRef.current !== approved.revision) return;
+      setCopyError("Copy failed. Select the text below and copy it manually.");
+      setCopyFallback(text);
+    }
+  };
 
   // Unsupported / no usable result.
   if (!view) {
@@ -267,7 +301,7 @@ export function ExtractionResults({
 
   return (
     <MobilePageShell>
-      <ResultsHeader count={count} onBack={onBackToDocuments} />
+      <ResultsHeader count={count} onBack={onBackToDocuments} status={approved ? "approved" : hasApprovedOnce ? "changed" : "draft"} />
 
       <Dialog open={filterOpen} onOpenChange={(open) => {
         setFilterOpen(open);
@@ -355,7 +389,7 @@ export function ExtractionResults({
 
       {/* Medications. */}
       <section className="mt-8" aria-labelledby="medications-heading">
-        <details ref={medicationSectionRef} className="group">
+        <details ref={medicationSectionRef} className="group" open>
           <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
             <h2 id="medications-heading" className="min-w-0 flex-1 scroll-mt-6 text-lg font-semibold text-text-primary">Medications</h2>
             <span className="text-sm text-text-secondary">{includedMedications.length}</span>
@@ -375,47 +409,15 @@ export function ExtractionResults({
 
       {/* One approval for the included items reviewed in the sections above. */}
       <section className="mt-8" aria-labelledby="approval-heading">
-        <h2 id="approval-heading" className="text-lg font-semibold text-text-primary">Approve all included information</h2>
+        <h2 id="approval-heading" className="text-lg font-semibold text-text-primary">
+          {approved ? "Approved · Ready to copy" : "Approve all included information"}
+        </h2>
         <p className="mt-2 text-sm leading-relaxed text-text-secondary">
           Approval includes all included diagnoses and medications across every document, even when a document filter is selected.
         </p>
-        {activeDocumentId && (
-          <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => {
-            setSelectedDocumentId(null);
-            requestAnimationFrame(() => scrollToId("diagnoses-heading"));
-          }}>
-            Show all before approval
-          </Button>
-        )}
-        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-surface p-4 text-base leading-relaxed text-text-primary">
-          <input
-            type="checkbox"
-            className="mt-1 size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
-            checked={clinical?.confirmed ?? false}
-            disabled={!finalText?.combinedText}
-            onChange={(event) => setConfirmed(event.target.checked)}
-          />
-          <span>I reviewed the included diagnoses and medications against the original documents.</span>
-        </label>
-        <Button
-          type="button"
-          className="mt-4 min-h-12 w-full rounded-xl"
-          disabled={!clinical?.confirmed || !finalText?.combinedText}
-          onClick={() => {
-            if (approve()) {
-              reviewScroll.current = window.scrollY;
-              setScreen("approved");
-              window.scrollTo(0, 0);
-            }
-          }}
-        >
-          Approve all included information
-        </Button>
-        {!finalText?.combinedText && (
-          <p className="mt-2 text-sm text-text-secondary">
-            Select or add information before approving.
-          </p>
-        )}
+        {approved && <p className="mt-3 inline-flex items-center gap-2 rounded-xl bg-success-background px-3 py-2 text-sm font-semibold text-success-text">
+          <Check aria-hidden="true" className="size-5" /> Approved · Ready to copy
+        </p>}
       </section>
 
       {/* Back to documents. */}
@@ -423,6 +425,72 @@ export function ExtractionResults({
         <Button type="button" variant="outline" className="min-h-12 w-full rounded-xl" onClick={onBackToDocuments}>
           Back to documents
         </Button>
+      </div>
+      <div aria-hidden="true" style={{ height: actionHeight }} />
+
+      <div ref={actionBarRef} className="fixed inset-x-0 bottom-0 z-30 mx-auto flex max-h-[70dvh] w-full max-w-md flex-col gap-2 overflow-y-auto border-t border-border bg-background/95 pt-3 pr-[calc(env(safe-area-inset-right)+1.25rem)] pb-[calc(env(safe-area-inset-bottom)+0.75rem)] pl-[calc(env(safe-area-inset-left)+1.25rem)] shadow-[0_-4px_16px_rgba(20,36,58,0.06)] backdrop-blur-sm">
+        {approved ? (
+          <>
+            <p role="status" aria-live="polite" className="flex items-center gap-2 text-sm font-semibold text-success-text">
+              <Check aria-hidden="true" className="size-5 shrink-0" /> Approved · Ready to copy
+            </p>
+            <div className="flex flex-wrap gap-2">
+              {approved.diagnosesText && (
+                <Button ref={copyButtonRef} type="button" className="min-h-11 min-w-0 flex-1 rounded-xl px-3 whitespace-normal" onClick={() => copy("diagnoses", approved.diagnosesText)}>
+                  <ClipboardCopy aria-hidden="true" className="size-4" />
+                  {copied === "diagnoses" ? "Copied" : "Copy diagnoses"}
+                </Button>
+              )}
+              {approved.medicationsText && (
+                <Button ref={!approved.diagnosesText ? copyButtonRef : undefined} type="button" className="min-h-11 min-w-0 flex-1 rounded-xl px-3 whitespace-normal" onClick={() => copy("medications", approved.medicationsText)}>
+                  <ClipboardCopy aria-hidden="true" className="size-4" />
+                  {copied === "medications" ? "Copied" : "Copy medications"}
+                </Button>
+              )}
+            </div>
+            {approved.diagnosesText && approved.medicationsText && (
+              <Button type="button" variant="outline" className="min-h-11 w-full rounded-xl text-primary" onClick={() => copy("all", approved.combinedText)}>
+                {copied === "all" ? "Copied" : "Copy all"}
+              </Button>
+            )}
+            {copied && <p role="status" className="text-sm text-success-text">{copied === "all" ? "All information" : copied === "diagnoses" ? "Diagnoses" : "Medications"} copied.</p>}
+            {copyError && <p role="alert" className="text-sm text-danger-text">{copyError}</p>}
+            {copyFallback && (
+              <label className="text-sm font-medium text-text-primary">
+                Text to copy manually
+                <textarea readOnly value={copyFallback} onFocus={(event) => event.currentTarget.select()} className="mt-1 h-28 w-full resize-y rounded-xl border border-border bg-surface p-3 text-base text-text-primary" />
+              </label>
+            )}
+          </>
+        ) : (
+          <>
+            {hasApprovedOnce && <p role="status" className="text-sm font-semibold text-warning-text">Draft · Review changes</p>}
+            {activeDocumentId && (
+              <Button type="button" variant="outline" className="min-h-11 w-full rounded-xl text-primary" onClick={() => {
+                setSelectedDocumentId(null);
+                requestAnimationFrame(() => scrollToId("diagnoses-heading"));
+              }}>
+                Show all before approval
+              </Button>
+            )}
+            <label className="flex cursor-pointer items-start gap-3 text-sm leading-snug text-text-primary">
+              <input type="checkbox" className="mt-0.5 size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+                checked={clinical?.confirmed ?? false} disabled={!finalText?.combinedText}
+                onChange={(event) => setConfirmed(event.target.checked)} />
+              <span>I reviewed all included diagnoses and medications across every document, including those hidden by the filter, against the originals.</span>
+            </label>
+            <Button type="button" className="min-h-12 w-full rounded-xl whitespace-normal" disabled={!clinical?.confirmed || !finalText?.combinedText}
+              onClick={() => {
+                if (approve()) {
+                  focusAfterApprove.current = true;
+                  setHasApprovedOnce(true);
+                }
+              }}>
+              Approve all included information
+            </Button>
+            {!finalText?.combinedText && <p className="text-sm text-text-secondary">Select or add information before approving.</p>}
+          </>
+        )}
       </div>
 
       {/* Source preview — closing preserves results/selection/position. */}
@@ -446,7 +514,7 @@ export function ExtractionResults({
 
 /* ---------- header ---------- */
 
-function ResultsHeader({ count, onBack }: { count: number; onBack: () => void }) {
+function ResultsHeader({ count, onBack, status = "draft" }: { count: number; onBack: () => void; status?: "draft" | "changed" | "approved" }) {
   return (
     <header>
       <div className="flex items-center gap-3">
@@ -456,8 +524,8 @@ function ResultsHeader({ count, onBack }: { count: number; onBack: () => void })
         <PaperBridgeLogo />
         <span className="text-[21px] font-semibold tracking-tight text-text-primary">PaperBridge</span>
       </div>
-      <span className="mt-4 inline-flex w-fit rounded-full bg-warning-background px-3 py-1 text-xs font-semibold text-warning-text">
-        Draft · Not approved
+      <span className={`mt-4 inline-flex w-fit rounded-full px-3 py-1 text-xs font-semibold ${status === "approved" ? "bg-success-background text-success-text" : "bg-warning-background text-warning-text"}`}>
+        {status === "approved" ? "Approved · Ready to copy" : status === "changed" ? "Draft · Review changes" : "Draft · Not approved"}
       </span>
       <h1 className="mt-3 text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary">
         Review extracted information

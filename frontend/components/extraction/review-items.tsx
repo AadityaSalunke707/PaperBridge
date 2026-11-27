@@ -148,19 +148,18 @@ export function MedicationCard({
         <div className="min-w-0 flex-1">
           <p className="break-words text-base font-semibold leading-snug text-text-primary">{value(item.ingredient || item.product || item.sourceWording)}</p>
           {item.product && item.ingredient && <p className="mt-1 break-words text-sm text-text-secondary">{item.product}</p>}
-          {(status || originalStatus || !item.included || item.manualFields.some((field) => field !== "included") && item.origin === "extracted") && <div className="mt-1 flex flex-wrap items-center gap-2">
+          {(status || originalStatus || item.manualFields.some((field) => field !== "included") && item.origin === "extracted") && <div className="mt-1 flex flex-wrap items-center gap-2">
             {status && <StatusBadge label={status} />}
             {originalStatus && <span className="break-words text-sm text-text-secondary">Original status: {originalStatus}</span>}
-            {!item.included && <StatusBadge label="Excluded" />}
             {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <span className="text-sm text-text-secondary">Edited</span>}
           </div>}
           <div className="mt-2 space-y-1 text-sm leading-relaxed text-text-primary empty:hidden">
             {item.ingredient && item.product && <p className="break-words">Active ingredient: {item.ingredient}</p>}
-            {item.dose && <p className="break-words">Dose: {item.dose}</p>}
-            {item.frequency && <p className="whitespace-pre-wrap break-words">Frequency: {item.frequency}</p>}
+            {item.dose && <p className="break-words font-semibold">Dose: {item.dose}</p>}
+            {item.frequency && <p className="whitespace-pre-wrap break-words font-medium">Frequency: {item.frequency}</p>}
             {item.specialInstructions && <p className="whitespace-pre-wrap break-words">Instructions: {item.specialInstructions}</p>}
           </div>
-          {item.sourceWording && (
+          {item.sourceWording && item.sourceWording.trim() !== (item.ingredient || item.product || item.sourceWording).trim() && (
             <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-text-secondary">
               Source wording: {item.sourceWording}
             </p>
@@ -186,14 +185,21 @@ export function MedicationCard({
           <Detail label="Route / how taken" text={item.route} />
           <Detail label="Form" text={item.form} />
         </dl>
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-lg whitespace-normal text-primary" onClick={onToggle} aria-label={`${item.included ? "Exclude" : "Undo exclusion of"} medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
-          {item.included ? "Exclude from output" : "Undo exclusion"}
-        </Button>
+        {item.included && (
+          <div className="mt-3 flex justify-end">
+            <Button type="button" variant="ghost" size="icon" className="inline-flex size-11 items-center justify-center text-danger-text" onClick={onToggle} aria-label={`Exclude medication ${value(item.ingredient || item.product || item.sourceWording)} from output`}>
+              <Trash2 aria-hidden="true" className="size-5" />
+            </Button>
+          </div>
+        )}
       </div>}
-      {!hasDetails && !item.included && (
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-lg whitespace-normal text-primary" onClick={onToggle} aria-label={`Undo exclusion of medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
-          Undo exclusion
-        </Button>
+      {!item.included && (
+        <p className="mt-3 border-t border-border pt-3 text-sm text-text-secondary" role="status">
+          Medication excluded ·{" "}
+          <button type="button" onClick={onToggle} className="rounded font-medium text-primary underline underline-offset-2 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary" aria-label={`Undo exclusion of medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
+            Undo
+          </button>
+        </p>
       )}
     </li>
   );

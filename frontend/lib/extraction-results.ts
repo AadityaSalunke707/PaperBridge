@@ -215,7 +215,6 @@ export function toExtractionResultsView(
   const processedCount = perDoc.filter((d) => d.status === "processed").length;
   const failedCount = perDoc.filter((d) => d.status === "failed").length;
   const totalCount = documents.length;
-  const partial = failedCount > 0 && processedCount > 0;
 
   // --- Clinical items + backend warnings per document. ---
   perDoc.forEach((d, docIndex) => {
@@ -267,33 +266,21 @@ export function toExtractionResultsView(
       });
     });
 
-    // Backend `flags` are surfaced verbatim (safe, non-clinical-invented).
+    // Only actionable backend flags become warning items. Known generic
+    // guidance and optional absence notes remain in `raw`, not errors.
     body.flags.forEach((flag, i) => {
+      if (isNonActionableFlag(flag)) return;
+      const medicationDetail = flag.startsWith("Medication entry on page ");
       warnings.push({
         id: `warn-flag-${sourceDocumentId ?? docIndex}-${i}`,
         message: flag,
         origin: "backend",
         sourceDocumentId,
         sourceName,
-        targetId: `doc-${sourceDocumentId ?? docIndex}`,
+        targetId: medicationDetail ? "medications-heading" : `doc-${sourceDocumentId ?? docIndex}`,
       });
     });
   });
-
-  // --- Partial-results warning (only when actually known). ---
-  if (partial) {
-    warnings.unshift({
-      id: "warn-partial",
-      message: `Results are available for ${processedCount} of ${processedCount + failedCount} documents. ${failedCount} document${failedCount === 1 ? "" : "s"} could not be processed.`,
-      origin: "frontend-derived",
-    });
-  } else if (failedCount > 0) {
-    warnings.unshift({
-      id: "warn-partial",
-      message: `${failedCount} document${failedCount === 1 ? "" : "s"} could not be processed.`,
-      origin: "frontend-derived",
-    });
-  }
 
   const deduped = dedupeWarnings(warnings);
 
@@ -314,6 +301,14 @@ export function toExtractionResultsView(
     identity: { checked: false, note: IDENTITY_NOTE },
     documentDateAvailable: false,
   };
+}
+
+function isNonActionableFlag(flag: string): boolean {
+  // Exact known backend templates only; no broad clinical keyword filtering.
+  return flag === "Review every extracted item against the original letter before use. OCR confidence scores are not available." ||
+    flag === "No diagnosis entries were detected. Check the original letter." ||
+    flag === "No medication entries were detected. Check the original letter." ||
+    flag === "No allergy information was detected. This does not mean the patient has no allergies; check the original letter.";
 }
 
 function dedupeWarnings(warnings: ExtractionWarning[]): ExtractionWarning[] {

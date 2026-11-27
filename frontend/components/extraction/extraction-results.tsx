@@ -11,7 +11,10 @@ import {
 } from "lucide-react";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
+import { ApprovalFlow } from "@/components/extraction/approval-flow";
+import { SourcePreview } from "@/components/extraction/source-preview";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
+import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,7 +22,6 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
-import { isImageDocument } from "@/lib/document-selection";
 import {
   DiagnosisCard,
   DiagnosisEditor,
@@ -40,7 +42,6 @@ import {
   newMedication,
   saveFields,
   toggleIncluded,
-  toReviewDraft,
   type DiagnosisDraft,
   type MedicationDraft,
   type ReviewDraft,
@@ -51,9 +52,9 @@ import type { SelectedDocument } from "@/types/documents";
  * Mobile-first extraction-results screen. Displays REAL extracted
  * diagnoses + medications + document/field warnings; source-linked;
  * preserves original wording/source/dates where available; honest
- * empty/partial/unreadable/unsupported states; no approval, no
- * copy/export, no clinical reconciliation, no invented data, no
- * re-extraction. Replaces the "Extraction complete" placeholder.
+ * empty/partial/unreadable/unsupported states. The current edited
+ * draft feeds the frontend-only final check and approval screens.
+ * No clinical reconciliation, invented data, or re-extraction here.
  */
 export function ExtractionResults({
   response,
@@ -71,28 +72,29 @@ export function ExtractionResults({
 }) {
   const [previewDoc, setPreviewDoc] = useState<DocumentSummary | null>(null);
   const [editing, setEditing] = useState<
-    | { kind: "diagnosis"; item: DiagnosisDraft }
-    | { kind: "medication"; item: MedicationDraft }
+    | { kind: "diagnosis"; item: DiagnosisDraft; isNew: boolean }
+    | { kind: "medication"; item: MedicationDraft; isNew: boolean }
     | null
   >(null);
-  const manualId = useRef(0);
+  const { clinical, updateDraft, setConfirmed } = usePatientSession();
+  const [screen, setScreen] = useState<"review" | "check" | "approved" | "changes">("review");
+  const reviewScroll = useRef(0);
+  const returnToReview = (section?: string) => {
+    setScreen("review");
+    requestAnimationFrame(() => {
+      if (section) scrollToId(section);
+      else window.scrollTo(0, reviewScroll.current);
+    });
+  };
 
   const view = useMemo(
     () => safeView(response, documents),
     [response, documents],
   );
-  // Reset the editable draft only when a different extraction response arrives.
-  // No effect or rerender can mutate the original payload or retrigger extraction.
-  const [reviewState, setReviewState] = useState(() => ({
-    response,
-    draft: view ? toReviewDraft(view) : null,
-  }));
-  const draft = reviewState.response === response
-    ? reviewState.draft
-    : view ? toReviewDraft(view) : null;
+  const draft = clinical?.response === response ? clinical.draft : null;
 
   const commit = (next: ReviewDraft) => {
-    setReviewState({ response, draft: next });
+    updateDraft(next);
     onDraftChange?.(next);
   };
   const saveDiagnosis = (edited: DiagnosisDraft) => {
@@ -144,6 +146,14 @@ export function ExtractionResults({
     });
   };
 
+  if (screen !== "review" && view && draft) {
+    return <ApprovalFlow
+      screen={screen} setScreen={setScreen} draft={draft} documents={view.documents}
+      onReview={returnToReview} onViewSource={setPreviewDoc}
+      previewDoc={previewDoc} onClosePreview={() => setPreviewDoc(null)}
+    />;
+  }
+
   // Unsupported / no usable result.
   if (!view) {
     return (
@@ -187,12 +197,11 @@ export function ExtractionResults({
   const excludedDiagnoses = diagnoses.filter((item) => !item.included);
   const includedMedications = medications.filter((item) => item.included);
   const excludedMedications = medications.filter((item) => !item.included);
-  const noClinical = diagnoses.length === 0 && medications.length === 0;
   const diagnosisCard = (item: DiagnosisDraft) => (
     <DiagnosisCard
       key={item.id} item={item} documents={view.documents}
       onViewSource={setPreviewDoc}
-      onEdit={() => setEditing({ kind: "diagnosis", item })}
+      onEdit={() => setEditing({ kind: "diagnosis", item, isNew: false })}
       onToggle={() => toggleDiagnosis(item.id)}
     />
   );
@@ -200,7 +209,7 @@ export function ExtractionResults({
     <MedicationCard
       key={item.id} item={item} documents={view.documents}
       onViewSource={setPreviewDoc}
-      onEdit={() => setEditing({ kind: "medication", item })}
+      onEdit={() => setEditing({ kind: "medication", item, isNew: false })}
       onToggle={() => toggleMedication(item.id)}
     />
   );
@@ -209,18 +218,13 @@ export function ExtractionResults({
     <MobilePageShell>
       <ResultsHeader count={count} onBack={onBackToDocuments} />
 
-      {/* Partial results. */}
-      {view.partial && (
-        <p className="mt-4 rounded-xl border border-warning-border bg-warning-background px-4 py-3 text-sm font-medium text-warning-text">
-          Results are available for {view.processedCount} of{" "}
-          {view.processedCount + view.failedCount} documents.{" "}
-          {view.failedCount} document{view.failedCount === 1 ? "" : "s"} could
-          not be processed.
-        </p>
-      )}
+      <nav aria-label="Review sections" className="mt-4 flex flex-wrap gap-2">
+        <a href="#diagnoses-heading" className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Diagnoses ({includedDiagnoses.length})</a>
+        <a href="#medications-heading" className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Medications ({includedMedications.length})</a>
+      </nav>
 
       {/* Patient identity — never invented; not "verified". */}
-      <section className="mt-4 rounded-2xl border border-border bg-surface-subtle p-4" aria-label="Patient identity">
+      <section className="mt-4 rounded-xl bg-surface-subtle px-3 py-2" aria-label="Patient identity">
         <div className="flex items-start gap-3">
           <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
           <p className="text-sm leading-relaxed text-text-secondary">
@@ -230,7 +234,7 @@ export function ExtractionResults({
       </section>
 
       {/* Warning summary. */}
-      <WarningSummary warnings={view.warnings} />
+      <WarningSummary warnings={view.warnings} documents={view.documents} onViewDocument={setPreviewDoc} />
 
       {/* Document list. */}
       <section className="mt-6" aria-labelledby="documents-heading">
@@ -247,7 +251,7 @@ export function ExtractionResults({
       {/* Diagnoses. */}
       <section className="mt-8" aria-labelledby="diagnoses-heading">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 id="diagnoses-heading" className="text-lg font-semibold text-text-primary">
+          <h2 id="diagnoses-heading" className="scroll-mt-6 text-lg font-semibold text-text-primary">
             Diagnoses
           </h2>
           <span className="shrink-0 text-sm text-text-secondary">{includedDiagnoses.length}</span>
@@ -260,7 +264,7 @@ export function ExtractionResults({
         ) : (
           includedDiagnoses.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedDiagnoses.map(diagnosisCard)}</ul>
         )}
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "diagnosis", item: newDiagnosis(`manual-diagnosis-${++manualId.current}`) })}>
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "diagnosis", item: newDiagnosis(`manual-diagnosis-${crypto.randomUUID()}`), isNew: true })}>
           Add diagnosis
         </Button>
         {excludedDiagnoses.length > 0 && (
@@ -274,7 +278,7 @@ export function ExtractionResults({
       {/* Medications. */}
       <section className="mt-8" aria-labelledby="medications-heading">
         <div className="flex items-baseline justify-between gap-3">
-          <h2 id="medications-heading" className="text-lg font-semibold text-text-primary">
+          <h2 id="medications-heading" className="scroll-mt-6 text-lg font-semibold text-text-primary">
             Medications
           </h2>
           <span className="shrink-0 text-sm text-text-secondary">{includedMedications.length}</span>
@@ -287,7 +291,7 @@ export function ExtractionResults({
         ) : (
           includedMedications.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedMedications.map(medicationCard)}</ul>
         )}
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "medication", item: newMedication(`manual-medication-${++manualId.current}`) })}>
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "medication", item: newMedication(`manual-medication-${crypto.randomUUID()}`), isNew: true })}>
           Add medication
         </Button>
         {excludedMedications.length > 0 && (
@@ -298,12 +302,13 @@ export function ExtractionResults({
         )}
       </section>
 
-      {/* Neutral review note when no issues flagged (not "all correct"). */}
-      {!noClinical && view.warnings.length === 0 && (
-        <p className="mt-6 rounded-xl bg-surface-subtle p-4 text-sm leading-relaxed text-text-secondary">
-          Review all extracted information before approval.
-        </p>
-      )}
+      {/* Approval starts only from the current edited, included draft. */}
+      <div className="mt-8">
+        <Button type="button" className="min-h-12 w-full rounded-xl" disabled={!draft || !draft.diagnoses.some((item) => item.included && item.name.trim()) && !draft.medications.some((item) => item.included && (item.ingredient.trim() || item.product.trim() || item.sourceWording.trim()))} onClick={() => { reviewScroll.current = window.scrollY; setConfirmed(false); setScreen("check"); window.scrollTo(0, 0); }}>
+          Preview final text
+        </Button>
+        {!includedDiagnoses.length && !includedMedications.length && <p className="mt-2 text-sm text-text-secondary">Select or add information before continuing.</p>}
+      </div>
 
       {/* Back to documents. */}
       <div className="mt-8">
@@ -316,16 +321,16 @@ export function ExtractionResults({
       <Dialog open={previewDoc !== null} onOpenChange={(open) => { if (!open) setPreviewDoc(null); }}>
         <DialogContent className="max-w-[calc(100vw-2rem)] rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="break-words">{previewDoc?.name ?? ""}</DialogTitle>
+            <DialogTitle className="break-words pr-11">{previewDoc?.name ?? ""}</DialogTitle>
           </DialogHeader>
           {previewDoc ? <SourcePreview doc={previewDoc} /> : null}
         </DialogContent>
       </Dialog>
       {editing?.kind === "diagnosis" && (
-        <DiagnosisEditor key={editing.item.id} item={editing.item} onSave={saveDiagnosis} onClose={() => setEditing(null)} />
+        <DiagnosisEditor key={editing.item.id} item={editing.item} isNew={editing.isNew} onSave={saveDiagnosis} onClose={() => setEditing(null)} />
       )}
       {editing?.kind === "medication" && (
-        <MedicationEditor key={editing.item.id} item={editing.item} onSave={saveMedication} onClose={() => setEditing(null)} />
+        <MedicationEditor key={editing.item.id} item={editing.item} isNew={editing.isNew} onSave={saveMedication} onClose={() => setEditing(null)} />
       )}
     </MobilePageShell>
   );
@@ -348,7 +353,7 @@ function ResultsHeader({ count, onBack }: { count: number; onBack: () => void })
           Review extracted information
         </h1>
         {/* Draft — extraction success ≠ clinical correctness. */}
-        <span className="mt-1 shrink-0 rounded-full bg-warning-background px-3 py-1 text-xs font-semibold text-warning-text">
+        <span className="mt-1 shrink-0 rounded-full bg-surface-subtle px-3 py-1 text-xs font-semibold text-text-secondary">
           Draft
         </span>
       </div>
@@ -364,54 +369,45 @@ function ResultsHeader({ count, onBack }: { count: number; onBack: () => void })
 
 /* ---------- warnings ---------- */
 
-function WarningSummary({ warnings }: { warnings: ExtractionWarning[] }) {
-  if (warnings.length === 0) {
-    return (
-      <section className="mt-4 rounded-2xl border border-border bg-surface-subtle p-4" aria-label="Review notice">
-        <p className="text-sm leading-relaxed text-text-secondary">
-          Review all extracted information before approval.
-        </p>
-      </section>
-    );
-  }
-
+function WarningSummary({
+  warnings, documents, onViewDocument,
+}: {
+  warnings: ExtractionWarning[];
+  documents: DocumentSummary[];
+  onViewDocument: (doc: DocumentSummary) => void;
+}) {
+  if (warnings.length === 0) return null;
   return (
-    <section
-      className="mt-4 rounded-2xl border border-warning-border bg-warning-background p-4"
-      aria-labelledby="warnings-heading"
-    >
-      <div className="flex items-start gap-3">
-        <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning-text" />
-        <div className="min-w-0 flex-1">
-          <h2 id="warnings-heading" className="text-base font-semibold text-warning-text">
-            {warnings.length} item{warnings.length === 1 ? "" : "s"} need your attention
-          </h2>
-          <ul className="mt-2 flex flex-col gap-1.5">
-            {warnings.map((w) => (
-              <li key={w.id} className="text-sm leading-relaxed text-warning-text">
-                {w.targetId ? (
-                  <a
-                    href={`#${w.targetId}`}
-                    className="underline underline-offset-2"
-                    onClick={(e) => { e.preventDefault(); scrollToId(w.targetId!); }}
-                  >
-                    {w.message}
-                  </a>
-                ) : (
-                  w.message
-                )}
-                {w.sourceName ? (
-                  <span className="block break-words text-xs opacity-80">
-                    {w.sourceName}
-                    {w.page ? ` · page ${w.page}` : ""}
-                  </span>
-                ) : null}
-              </li>
-            ))}
-          </ul>
-        </div>
-      </div>
-    </section>
+    <details className="mt-4 rounded-xl border border-warning-border bg-warning-background px-4 py-3">
+      <summary className="cursor-pointer text-sm font-semibold text-warning-text">
+        <span className="inline-flex items-center gap-2">
+          <TriangleExclamationPoint aria-hidden="true" className="size-4 shrink-0" />
+          {warnings.length} item{warnings.length === 1 ? "" : "s"} need attention · Show details
+        </span>
+      </summary>
+      <ul className="mt-3 divide-y divide-warning-border">
+        {warnings.map((warning) => {
+          const doc = documents.find((entry) => entry.id === warning.sourceDocumentId);
+          const medicationIssue = warning.targetId === "medications-heading";
+          return (
+            <li key={warning.id} className="py-3 text-sm leading-relaxed text-warning-text">
+              <p className="font-semibold">
+                {warning.id.startsWith("warn-failed-") ? "Document processing failed" : medicationIssue ? "Medication detail needs review" : "Extraction detail needs review"}
+              </p>
+              <p className="mt-1 break-words">{warning.message}</p>
+              {warning.page && <p className="mt-1">Page {warning.page}</p>}
+              {medicationIssue ? (
+                <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg" onClick={() => scrollToId("medications-heading")}>Go to medications</Button>
+              ) : doc ? (
+                <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg" onClick={() => onViewDocument(doc)} aria-label={`View document ${doc.name}`}>View document</Button>
+              ) : warning.targetId ? (
+                <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg" onClick={() => scrollToId(warning.targetId!)}>Go to document</Button>
+              ) : null}
+            </li>
+          );
+        })}
+      </ul>
+    </details>
   );
 }
 
@@ -429,13 +425,14 @@ function scrollToId(id: string) {
 
 function DocumentRow({ doc, onView }: { doc: DocumentSummary; onView: () => void }) {
   return (
-    <li id={`doc-${doc.id}`} className="flex scroll-mt-4 items-start gap-3 rounded-2xl border border-border bg-surface p-3">
+    <li id={`doc-${doc.id}`} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-3">
+      <div className="flex min-w-0 items-start gap-3">
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
         <FileText aria-hidden="true" className="size-5" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="break-words text-sm font-medium text-text-primary" title={doc.name}>{doc.name}</span>
-        <span className="text-xs text-text-secondary">{documentStatusLabel(doc.status)}</span>
+        <span className="line-clamp-2 [overflow-wrap:anywhere] text-base font-medium leading-snug text-text-primary" title={doc.name}>{doc.name}</span>
+        <span className="text-sm text-text-secondary">{documentStatusLabel(doc.status)}</span>
         {typeof doc.pageCount === "number" ? (
           <span className="text-xs text-text-secondary">
             {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
@@ -444,8 +441,9 @@ function DocumentRow({ doc, onView }: { doc: DocumentSummary; onView: () => void
         {/* Document date only if extracted; backend provides none. */}
         <span className="text-xs text-text-secondary">Document date not identified.</span>
       </span>
-      <Button type="button" variant="outline" size="sm" onClick={onView} aria-label={`View original ${doc.name}`} className="min-h-12 shrink-0 rounded-xl">
-        View original
+      </div>
+      <Button type="button" variant="outline" onClick={onView} aria-label={`Preview ${doc.name}`} className="mt-3 min-h-11 rounded-xl text-primary">
+        Preview
       </Button>
     </li>
   );
@@ -462,34 +460,6 @@ function EmptyNote({ title, body }: { title: string; body: string }) {
     <div className="mt-3 rounded-2xl border border-border bg-surface-subtle p-4">
       <p className="text-sm font-medium text-text-primary">{title}</p>
       <p className="mt-1 text-sm leading-relaxed text-text-secondary">{body}</p>
-    </div>
-  );
-}
-
-/* ---------- source preview ---------- */
-
-function SourcePreview({ doc }: { doc: DocumentSummary }) {
-  if (!doc.previewUrl) {
-    return <p className="rounded-xl bg-surface-subtle p-4 text-sm text-text-secondary">Source preview unavailable for this document.</p>;
-  }
-  if (isImageDocument(doc.mimeType ?? "", doc.name)) {
-    return (
-      // eslint-disable-next-line @next/next/no-img-element
-      <img src={doc.previewUrl} alt={`Original ${doc.name}`} className="max-h-[70dvh] w-full rounded-xl object-contain" />
-    );
-  }
-  return (
-    <div className="flex flex-col items-center gap-3 rounded-xl bg-surface-subtle p-6 text-center">
-      <FileText aria-hidden="true" className="size-9 text-primary" />
-      <a
-        href={doc.previewUrl}
-        target="_blank"
-        rel="noopener noreferrer"
-        aria-label={`Open PDF ${doc.name}`}
-        className="inline-flex min-h-12 items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-text hover:bg-primary-hover"
-      >
-        Open PDF
-      </a>
     </div>
   );
 }

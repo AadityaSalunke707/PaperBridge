@@ -246,7 +246,7 @@ export function DocumentCollection() {
       >
         <DialogContent className="max-w-[calc(100vw-2rem)] rounded-2xl">
           <DialogHeader>
-            <DialogTitle className="break-words">
+            <DialogTitle className="break-words pr-11">
               {previewDoc?.name ?? ""}
             </DialogTitle>
           </DialogHeader>
@@ -363,8 +363,8 @@ function PopulatedState({
         </Button>
       </div>
 
-      {/* Primary action (bottom); unchanged extraction behaviour. */}
-      <div className="sticky bottom-0 mt-4 bg-background pt-4 pb-[env(safe-area-inset-bottom)]">
+      {/* Primary action in normal document flow; never covers a card. */}
+      <div className="mt-6">
         <Button
           type="button"
           onClick={onExtract}
@@ -389,8 +389,9 @@ function DocumentCard({
   const image = isImageDocument(doc.mimeType, doc.name);
 
   return (
-    <li className="flex items-start gap-3 rounded-2xl border border-border bg-surface p-3 shadow-[0_4px_16px_rgba(20,36,58,0.04)]">
-      <span className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary-soft text-primary">
+    <li className="min-w-0 rounded-2xl border border-border bg-surface p-3 shadow-[0_4px_16px_rgba(20,36,58,0.04)]">
+      <div className="flex min-w-0 items-start gap-3">
+      <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary-soft text-primary">
         {image && doc.previewUrl ? (
           // Temporary object URL; not a remote/optimised image. alt provided.
           // eslint-disable-next-line @next/next/no-img-element
@@ -407,7 +408,7 @@ function DocumentCard({
       <span className="flex min-w-0 flex-1 flex-col gap-1">
         {/* Filename wraps to two lines; full name in title + preview. */}
         <span
-          className="line-clamp-2 break-words text-sm font-semibold text-text-primary"
+          className="line-clamp-2 [overflow-wrap:anywhere] text-base font-semibold leading-snug text-text-primary"
           title={doc.name}
         >
           {doc.name}
@@ -419,31 +420,30 @@ function DocumentCard({
           {formatFileSize(doc.file.size)}
         </span>
       </span>
-
-      <span className="flex shrink-0 flex-col gap-1 sm:flex-row">
+      </div>
+      <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3 min-[380px]:flex-row">
         {/* Consistent labelled Preview for images AND PDFs. */}
         <Button
           type="button"
           variant="outline"
-          size="icon"
           onClick={onPreview}
           aria-label={`Preview ${doc.name}`}
-          className="size-12 rounded-xl"
+          className="min-h-12 min-w-0 flex-1 rounded-xl"
         >
-          <Eye aria-hidden="true" className="size-5" />
-          <span className="sr-only">Preview</span>
+          <Eye aria-hidden="true" className="size-4" />
+          Preview
         </Button>
         <Button
           type="button"
-          variant="ghost"
-          size="icon"
+          variant="outline"
           onClick={onRemove}
-          aria-label={`Remove ${doc.name}`}
-          className="size-12 rounded-xl text-text-muted hover:bg-danger-background hover:text-danger-text"
+          aria-label={`Remove document ${doc.name}`}
+          className="min-h-12 min-w-0 flex-1 rounded-xl text-text-secondary hover:bg-danger-background hover:text-danger-text"
         >
-          <Trash aria-hidden="true" className="size-5" />
+          <Trash aria-hidden="true" className="size-4" />
+          Remove document
         </Button>
-      </span>
+      </div>
     </li>
   );
 }

@@ -44,7 +44,7 @@ export function useDocumentSelection() {
 
   /** Add validated files; report invalid ones; keep valid ones; append. */
   const addFiles = useCallback(
-    (incoming: File[] | null, source: DocumentSource): AddFilesResult => {
+    (incoming: File[] | null, source: DocumentSource, newPatient = false): AddFilesResult => {
       // Cancelled picker / empty selection: no error, no empty entry.
       if (!incoming || incoming.length === 0) {
         return { added: [], rejectedFileNames: [] };
@@ -59,7 +59,8 @@ export function useDocumentSelection() {
       }
 
       const added = supported.map((file) => toSelectedDocument(file, source));
-      setDocuments((previous) => [...previous, ...added]);
+      if (newPatient) documentsRef.current.forEach(revokePreviewUrl);
+      setDocuments((previous) => newPatient ? added : [...previous, ...added]);
       return { added, rejectedFileNames: rejected };
     },
     [],

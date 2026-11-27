@@ -46,7 +46,7 @@ export function StartPatientScreen({
     source: DocumentSource,
   ) => {
     const files = event.target.files ? Array.from(event.target.files) : null;
-    const { added } = addFiles(files, source);
+    const { added } = addFiles(files, source, true);
     event.target.value = "";
 
     if (added.length > 0) {
@@ -60,7 +60,7 @@ export function StartPatientScreen({
     return (
       <DocumentScanner
         onAccepted={(file) => {
-          const { added } = addFiles([file], "camera");
+          const { added } = addFiles([file], "camera", true);
           if (added.length > 0) {
             onFilesSelected?.(added.map((doc) => doc.file), "camera");
             router.push("/documents");

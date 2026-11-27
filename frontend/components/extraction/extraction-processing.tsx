@@ -34,13 +34,12 @@ export function ExtractionProcessing({
   onComplete?: (response: ExtractionResponse) => void;
 }) {
   const router = useRouter();
-  const { documents } = usePatientSession();
+  const { documents, clinical, setExtraction } = usePatientSession();
 
   const defaultAdapter = useMemo(() => createBackendExtractionAdapter(), []);
   const resolvedAdapter: ExtractionAdapter = adapter ?? defaultAdapter;
 
   const [phase, setPhase] = useState<Phase>("processing");
-  const [result, setResult] = useState<ExtractionResponse | null>(null);
 
   // Attempt tracking: no duplicate submissions; ignore late/abandoned.
   const attemptSeqRef = useRef(0);
@@ -53,10 +52,12 @@ export function ExtractionProcessing({
   const adapterRef = useRef(resolvedAdapter);
   const documentsRef = useRef(documents);
   const onCompleteRef = useRef(onComplete);
+  const setExtractionRef = useRef(setExtraction);
 
   useEffect(() => { adapterRef.current = resolvedAdapter; }, [resolvedAdapter]);
   useEffect(() => { documentsRef.current = documents; }, [documents]);
   useEffect(() => { onCompleteRef.current = onComplete; }, [onComplete]);
+  useEffect(() => { setExtractionRef.current = setExtraction; }, [setExtraction]);
 
   const start = useCallback(async (attemptId: number) => {
     if (activeAttemptRef.current !== null) return; // no duplicate submissions
@@ -71,7 +72,7 @@ export function ExtractionProcessing({
 
       if (outcome.status === "success") {
         onCompleteRef.current?.(outcome.response);
-        setResult(outcome.response); // preserve raw; do not re-trigger
+        setExtractionRef.current(outcome.response);
         setPhase("success");
       } else {
         setPhase("error"); // single honest failure; no partial success
@@ -100,10 +101,10 @@ export function ExtractionProcessing({
 
   // Start extraction once.
   useEffect(() => {
-    if (startedRef.current) return;
+    if (startedRef.current || clinical || documents.length === 0) return;
     startedRef.current = true;
     void start(++attemptSeqRef.current);
-  }, [start]);
+  }, [start, clinical, documents.length]);
 
   const startNewAttempt = useCallback(() => {
     if (activeAttemptRef.current !== null) return; // no duplicate submissions
@@ -119,10 +120,10 @@ export function ExtractionProcessing({
   const count = documents.length;
 
   // results screen (replaces placeholder) — rendered before shell return
-  if (phase === "success" && result !== null) {
+  if (clinical) {
     return (
       <ExtractionResults
-        response={result}
+        response={clinical.response}
         documents={documents}
         onBackToDocuments={backToDocuments}
         onRetry={startNewAttempt}
@@ -130,8 +131,12 @@ export function ExtractionProcessing({
     );
   }
 
+  if (documents.length === 0) {
+    return <MobilePageShell><header className="flex items-center gap-3"><PaperBridgeLogo /><span className="text-xl font-semibold">PaperBridge</span></header><h1 className="mt-8 text-2xl font-bold">Session unavailable</h1><p className="mt-3 text-base">This temporary session is no longer available. Start a new patient session.</p><Button className="mt-6 min-h-12" onClick={() => router.replace("/")}>Go to start</Button></MobilePageShell>;
+  }
+
   return (
-    <MobilePageShell className="min-h-dvh pb-[calc(env(safe-area-inset-bottom)+1.25rem)]">
+    <MobilePageShell>
       <header className="flex items-center gap-3">
         <PaperBridgeLogo />
         <span className="text-[21px] font-semibold tracking-tight text-text-primary">
@@ -147,7 +152,7 @@ export function ExtractionProcessing({
       </div>
 
       {phase === "processing" && (
-        <div className="mt-auto pt-6">
+        <div className="mt-6">
           {/* Not "Cancel extraction": cancellation only if backend supports it. */}
           <Button
             type="button"

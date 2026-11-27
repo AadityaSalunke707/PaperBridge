@@ -1,10 +1,10 @@
 "use client";
 
-import { useState } from "react";
-import { Pencil } from "lucide-react";
+import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
+import { Pencil, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
+import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { DocumentSummary } from "@/lib/extraction-results";
 import {
   type DiagnosisDraft,
@@ -46,8 +46,8 @@ function value(text: string) {
 function Detail({ label, text }: { label: string; text: string }) {
   return (
     <div className="min-w-0">
-      <dt className="text-xs font-medium text-text-secondary">{label}</dt>
-      <dd className="mt-0.5 whitespace-pre-wrap break-words text-sm leading-relaxed text-text-primary">{value(text)}</dd>
+      <dt className="text-sm font-medium text-text-secondary">{label}</dt>
+      <dd className="mt-0.5 whitespace-pre-wrap break-words text-base leading-relaxed text-text-primary">{value(text)}</dd>
     </div>
   );
 }
@@ -64,15 +64,16 @@ function Source({
   onView: (doc: DocumentSummary) => void;
 }) {
   const doc = sourceDocument(source, documents);
+  const index = doc ? documents.findIndex((entry) => entry.id === doc.id) : -1;
   return (
-    <div className="mt-4 border-t border-border pt-3">
-      <p className="break-words text-xs leading-relaxed text-text-secondary">
-        {source.documentName ? `Source: ${source.documentName}` : origin === "manual" ? "Source: Manual entry" : "Source: Not identified"}
+    <div className="mt-3 border-t border-border pt-3">
+      <p className="break-words text-sm leading-relaxed text-text-secondary" title={source.documentName}>
+        {index >= 0 ? `Document ${index + 1}` : origin === "manual" ? "Manual entry" : "Source not identified"}
         {source.documentDate ? ` · ${source.documentDate}` : ""}
-        {source.page ? ` · page ${source.page}` : ""}
+        {source.page ? ` · Page ${source.page}` : ""}
       </p>
       {doc && (
-        <Button type="button" variant="outline" className="mt-2 min-h-10 rounded-lg text-primary" onClick={() => onView(doc)} aria-label={`View source ${doc.name}`}>
+        <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg text-primary" onClick={() => onView(doc)} aria-label={`View source ${doc.name}`}>
           View source
         </Button>
       )}
@@ -96,6 +97,11 @@ export function DiagnosisCard({
   const status = item.status
     ? item.status === "other" ? item.statusText.trim() || "Other" : diagnosisStatuses[item.status]
     : item.statusText;
+  const missing = [
+    !item.dateDiagnosed.trim() && "Date",
+    !item.severity.trim() && "severity",
+    !item.icdCode.trim() && "ICD code",
+  ].filter((field): field is string => Boolean(field));
   return (
     <li id={item.id} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
       <p className="break-words text-base font-semibold text-text-primary">{value(item.name)}</p>
@@ -105,19 +111,27 @@ export function DiagnosisCard({
         {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <StatusBadge label="Edited" />}
         {!item.included && <StatusBadge label="Excluded" />}
       </div>
-      <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Detail label="Diagnosis" text={item.name} />
-        <Detail label="Date diagnosed" text={item.dateDiagnosed} />
-        <Detail label="Diagnosis status" text={status} />
-        <Detail label="Severity" text={item.severity} />
-        <Detail label="ICD code" text={item.icdCode} />
-      </dl>
+      {item.dateDiagnosed && <p className="mt-2 text-sm text-text-secondary">Date diagnosed: <span className="text-text-primary">{item.dateDiagnosed}</span></p>}
+      {missing.length > 0 && (
+        <p className="mt-2 text-sm leading-relaxed text-text-secondary">
+          {missing.join(", ")} not identified.
+        </p>
+      )}
       {item.original && item.manualFields.includes("name") && (
         <p className="mt-3 break-words rounded-xl bg-surface-subtle p-3 text-sm text-text-secondary">
           Original extracted diagnosis: {item.original.description}
         </p>
       )}
       <Source source={item.source} origin={item.origin} documents={documents} onView={onViewSource} />
+      <details className="mt-3 rounded-lg bg-surface-subtle px-3 py-2">
+        <summary className="min-h-8 cursor-pointer py-1 text-sm font-medium text-primary">More details</summary>
+        <dl className="mt-2 grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-2">
+          <Detail label="Diagnosis status" text={status} />
+          <Detail label="Date diagnosed" text={item.dateDiagnosed} />
+          <Detail label="Severity" text={item.severity} />
+          <Detail label="ICD code" text={item.icdCode} />
+        </dl>
+      </details>
       <div className="mt-3 flex flex-wrap gap-2">
         <Button type="button" variant="outline" className="min-h-11 rounded-lg text-primary" onClick={onEdit} aria-label={`Edit diagnosis ${value(item.name)}`}>
           <Pencil aria-hidden="true" className="size-4" /> Edit
@@ -234,9 +248,10 @@ function StatusField<T extends string>({
 }
 
 export function DiagnosisEditor({
-  item, onSave, onClose,
+  item, isNew, onSave, onClose,
 }: {
   item: DiagnosisDraft;
+  isNew: boolean;
   onSave: (item: DiagnosisDraft) => void;
   onClose: () => void;
 }) {
@@ -245,34 +260,33 @@ export function DiagnosisEditor({
   const update = <K extends keyof DiagnosisFields>(field: K, text: DiagnosisFields[K]) =>
     setDraft((prev) => ({ ...prev, [field]: text }));
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl sm:max-w-md">
-        <DialogHeader><DialogTitle>Edit diagnosis</DialogTitle></DialogHeader>
-        <form className="flex flex-col gap-4" onSubmit={(e) => {
+    <ReviewEditorShell
+      title={isNew ? "Add diagnosis" : "Edit diagnosis"}
+      submitLabel={isNew ? "Add diagnosis" : "Save changes"}
+      formId="diagnosis-editor-form"
+      dirty={diagnosisFields.some((field) => item[field] !== draft[field])}
+      onClose={onClose}
+      onSubmit={(e) => {
           e.preventDefault();
           if (!draft.name.trim()) { setInvalid(true); return; }
           onSave(draft);
-        }}>
-          <InputField label="Diagnosis" text={draft.name} onChange={(text) => update("name", text)} placeholder="Enter diagnosis" multiline />
-          {invalid && <p role="alert" className="text-sm text-danger-text">Enter a diagnosis before saving.</p>}
-          <InputField label="Date diagnosed" text={draft.dateDiagnosed} onChange={(text) => update("dateDiagnosed", text)} placeholder="As written, e.g. 2024 or approx. May 2024" />
-          <StatusField label="Diagnosis status" status={draft.status} text={draft.statusText} options={diagnosisStatuses} onStatus={(next) => update("status", next)} onText={(text) => update("statusText", text)} />
-          <InputField label="Severity" text={draft.severity} onChange={(text) => update("severity", text)} />
-          <InputField label="ICD code" text={draft.icdCode} onChange={(text) => update("icdCode", text)} />
-          <div className="flex gap-2">
-            <Button type="submit" className="min-h-12 flex-1 rounded-xl">Save changes</Button>
-            <Button type="button" variant="outline" className="min-h-12 flex-1 rounded-xl" onClick={onClose}>Cancel</Button>
-          </div>
-        </form>
-      </DialogContent>
-    </Dialog>
+      }}
+    >
+      <InputField label="Diagnosis" text={draft.name} onChange={(text) => { update("name", text); setInvalid(false); }} placeholder="Enter diagnosis" multiline />
+      {invalid && <p role="alert" className="text-sm text-danger-text">Enter a diagnosis before saving.</p>}
+      <InputField label="Date diagnosed" text={draft.dateDiagnosed} onChange={(text) => update("dateDiagnosed", text)} placeholder="As written, e.g. 2024 or approx. May 2024" />
+      <StatusField label="Diagnosis status" status={draft.status} text={draft.statusText} options={diagnosisStatuses} onStatus={(next) => update("status", next)} onText={(text) => update("statusText", text)} />
+      <InputField label="Severity" text={draft.severity} onChange={(text) => update("severity", text)} />
+      <InputField label="ICD code" text={draft.icdCode} onChange={(text) => update("icdCode", text)} />
+    </ReviewEditorShell>
   );
 }
 
 export function MedicationEditor({
-  item, onSave, onClose,
+  item, isNew, onSave, onClose,
 }: {
   item: MedicationDraft;
+  isNew: boolean;
   onSave: (item: MedicationDraft) => void;
   onClose: () => void;
 }) {
@@ -281,35 +295,116 @@ export function MedicationEditor({
   const update = <K extends keyof MedicationFields>(field: K, text: MedicationFields[K]) =>
     setDraft((prev) => ({ ...prev, [field]: text }));
   return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl sm:max-w-md">
-        <DialogHeader><DialogTitle>Edit medication</DialogTitle></DialogHeader>
-        <form className="flex flex-col gap-4" onSubmit={(e) => {
+    <ReviewEditorShell
+      title={isNew ? "Add medication" : "Edit medication"}
+      submitLabel={isNew ? "Add medication" : "Save changes"}
+      formId="medication-editor-form"
+      dirty={medicationFields.some((field) => item[field] !== draft[field])}
+      onClose={onClose}
+      onSubmit={(e) => {
           e.preventDefault();
           if (!draft.ingredient.trim() && !draft.product.trim()) { setInvalid(true); return; }
           onSave(draft);
-        }}>
-          <InputField label="Active ingredient (Wirkstoff)" text={draft.ingredient} onChange={(text) => update("ingredient", text)} />
-          <InputField label="Product name" text={draft.product} onChange={(text) => update("product", text)} />
-          {invalid && <p role="alert" className="text-sm text-danger-text">Enter an ingredient or product name before saving.</p>}
-          <InputField label="Strength" text={draft.strength} onChange={(text) => update("strength", text)} placeholder="Amount and basis as stated" />
-          <InputField label="Dose per administration" text={draft.dose} onChange={(text) => update("dose", text)} placeholder="Amount and unit as stated" />
-          <InputField label="Route / how taken" text={draft.route} onChange={(text) => update("route", text)} />
-          <InputField label="Form" text={draft.form} onChange={(text) => update("form", text)} />
-          <InputField label="Frequency & timing" text={draft.frequency} onChange={(text) => update("frequency", text)} multiline />
-          <StatusField label="Medication status" status={draft.status} text={draft.statusText} options={medicationStatuses} onStatus={(next) => update("status", next)} onText={(text) => update("statusText", text)} />
-          <InputField label="Special instructions" text={draft.specialInstructions} onChange={(text) => update("specialInstructions", text)} multiline />
-          {draft.sourceWording && (
-            <div className="rounded-xl bg-surface-subtle p-3 text-sm leading-relaxed text-text-secondary break-words">
-              <p>Original wording: {draft.sourceWording}</p>
-              {draft.extractedMgMatch && <p className="mt-2">Unclassified mg match: {draft.extractedMgMatch}. Check whether it is strength or dose.</p>}
+      }}
+    >
+      <fieldset className="flex flex-col gap-4">
+        <legend className="mb-3 text-base font-semibold text-text-primary">Medication</legend>
+        <InputField label="Active ingredient (Wirkstoff)" text={draft.ingredient} onChange={(text) => { update("ingredient", text); setInvalid(false); }} />
+        <InputField label="Product name" text={draft.product} onChange={(text) => { update("product", text); setInvalid(false); }} />
+        {invalid && <p role="alert" className="text-sm text-danger-text">Enter an ingredient or product name before saving.</p>}
+      </fieldset>
+      <fieldset className="flex flex-col gap-4 border-t border-border pt-4">
+        <legend className="text-base font-semibold text-text-primary">Dose and administration</legend>
+        <InputField label="Strength" text={draft.strength} onChange={(text) => update("strength", text)} placeholder="e.g. 10 mg per tablet, if stated" />
+        <InputField label="Dose per administration" text={draft.dose} onChange={(text) => update("dose", text)} placeholder="e.g. 1/2 tablet, if stated" />
+        <InputField label="Route / how taken" text={draft.route} onChange={(text) => update("route", text)} />
+        <InputField label="Form" text={draft.form} onChange={(text) => update("form", text)} />
+        <InputField label="Frequency & timing" text={draft.frequency} onChange={(text) => update("frequency", text)} multiline />
+      </fieldset>
+      <fieldset className="flex flex-col gap-4 border-t border-border pt-4">
+        <legend className="text-base font-semibold text-text-primary">Additional information</legend>
+        <StatusField label="Medication status" status={draft.status} text={draft.statusText} options={medicationStatuses} onStatus={(next) => update("status", next)} onText={(text) => update("statusText", text)} />
+        <InputField label="Special instructions" text={draft.specialInstructions} onChange={(text) => update("specialInstructions", text)} multiline />
+      </fieldset>
+      {draft.sourceWording && (
+        <div className="rounded-xl bg-surface-subtle p-3 text-sm leading-relaxed text-text-secondary break-words">
+          <p>Original wording: {draft.sourceWording}</p>
+          {draft.extractedMgMatch && <p className="mt-2">Unclassified mg match: {draft.extractedMgMatch}. Check whether it is strength or dose.</p>}
+        </div>
+      )}
+    </ReviewEditorShell>
+  );
+}
+
+/** One scroll region only: modal locks the background; header/actions remain reachable. */
+function ReviewEditorShell({
+  title, submitLabel, formId, dirty, onClose, onSubmit, children,
+}: {
+  title: string;
+  submitLabel: string;
+  formId: string;
+  dirty: boolean;
+  onClose: () => void;
+  onSubmit: (event: FormEvent<HTMLFormElement>) => void;
+  children: ReactNode;
+}) {
+  const [confirmDiscard, setConfirmDiscard] = useState(false);
+  const headingRef = useRef<HTMLHeadingElement>(null);
+  const popupRef = useRef<HTMLDivElement>(null);
+  useEffect(() => {
+    // On mobile keyboards, Safari's layout viewport may stay taller than
+    // the visible area. Constrain the sheet to the actual visual viewport.
+    const viewport = window.visualViewport;
+    if (!viewport) return;
+    const update = () => {
+      popupRef.current?.style.setProperty("--review-height", `${viewport.height}px`);
+      popupRef.current?.style.setProperty("--review-top", `${viewport.offsetTop}px`);
+    };
+    update();
+    viewport.addEventListener("resize", update);
+    viewport.addEventListener("scroll", update);
+    return () => {
+      viewport.removeEventListener("resize", update);
+      viewport.removeEventListener("scroll", update);
+    };
+  }, []);
+  const requestClose = () => {
+    if (dirty) setConfirmDiscard(true);
+    else onClose();
+  };
+  return (
+    <Dialog open onOpenChange={(open) => { if (!open) requestClose(); }}>
+      <DialogContent
+        ref={popupRef}
+        showCloseButton={false}
+        initialFocus={headingRef}
+        className="top-[var(--review-top,0px)] left-0 flex h-[var(--review-height,100dvh)] max-h-[var(--review-height,100dvh)] w-full max-w-full translate-x-0 translate-y-0 flex-col gap-0 overflow-hidden rounded-none p-0 sm:top-1/2 sm:left-1/2 sm:h-[min(90dvh,48rem)] sm:max-h-[90dvh] sm:w-[min(32rem,calc(100vw-2rem))] sm:max-w-none sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl"
+      >
+        <DialogHeader className="shrink-0 flex-row items-center justify-between gap-3 border-b border-border bg-surface px-5 pt-[max(1rem,env(safe-area-inset-top))] pb-3">
+          <DialogTitle ref={headingRef} tabIndex={-1} className="text-lg font-semibold leading-snug text-text-primary">{title}</DialogTitle>
+          <DialogClose render={<Button type="button" variant="ghost" size="icon" className="size-12 shrink-0 rounded-xl" aria-label={`Close ${title.toLowerCase()}`} />}>
+            <X aria-hidden="true" className="size-5" />
+          </DialogClose>
+        </DialogHeader>
+        <form id={formId} onSubmit={onSubmit} className="min-h-0 flex-1 overflow-y-auto overscroll-contain bg-surface px-5 py-4">
+          <div className="flex flex-col gap-5">{children}</div>
+        </form>
+        <div className="shrink-0 border-t border-border bg-surface px-5 pt-3 pb-[max(1rem,env(safe-area-inset-bottom))]">
+          {confirmDiscard ? (
+            <div role="alert">
+              <p className="text-sm font-medium text-text-primary">Discard unsaved changes?</p>
+              <div className="mt-2 flex gap-2">
+                <Button type="button" className="min-h-12 min-w-0 flex-1 rounded-xl" onClick={() => setConfirmDiscard(false)}>Keep editing</Button>
+                <Button type="button" variant="outline" className="min-h-12 min-w-0 flex-1 rounded-xl" onClick={onClose}>Discard changes</Button>
+              </div>
+            </div>
+          ) : (
+            <div className="flex gap-2">
+              <Button type="submit" form={formId} className="min-h-12 min-w-0 flex-1 rounded-xl">{submitLabel}</Button>
+              <Button type="button" variant="outline" className="min-h-12 min-w-0 flex-1 rounded-xl" onClick={requestClose}>Cancel</Button>
             </div>
           )}
-          <div className="flex gap-2">
-            <Button type="submit" className="min-h-12 flex-1 rounded-xl">Save changes</Button>
-            <Button type="button" variant="outline" className="min-h-12 flex-1 rounded-xl" onClick={onClose}>Cancel</Button>
-          </div>
-        </form>
+        </div>
       </DialogContent>
     </Dialog>
   );

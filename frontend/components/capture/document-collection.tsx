@@ -16,6 +16,7 @@ import { useRouter } from "next/navigation";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { InvalidFilesAlert } from "@/components/capture/invalid-files-alert";
+import { DocumentScanner } from "@/components/capture/document-scanner";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
@@ -55,6 +56,7 @@ export function DocumentCollection() {
   const scanInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
+  const [scannerOpen, setScannerOpen] = useState(false);
 
   const {
     documents,
@@ -73,7 +75,7 @@ export function DocumentCollection() {
   const undoDocRef = useRef<SelectedDocument | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
-  const openScanPicker = () => scanInputRef.current?.click();
+  const openScanPicker = () => setScannerOpen(true); // custom scanner
   const openImportPicker = () => importInputRef.current?.click();
 
   const handleAdd = (
@@ -140,6 +142,16 @@ export function DocumentCollection() {
     extractingRef.current = true;
     router.push("/extracting"); // documents preserved in shared session
   };
+
+  if (scannerOpen) {
+    return (
+      <DocumentScanner
+        onAccepted={(file) => { addFiles([file], "camera"); }}
+        onClose={() => setScannerOpen(false)}
+        onImportFallback={() => { setScannerOpen(false); openImportPicker(); }}
+      />
+    );
+  }
 
   return (
     <MobilePageShell>

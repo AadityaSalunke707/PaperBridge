@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
 import { Camera, Upload } from "lucide-react";
@@ -8,6 +8,7 @@ import { useRouter } from "next/navigation";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { DocumentActionCard } from "@/components/capture/document-action-card";
+import { DocumentScanner } from "@/components/capture/document-scanner";
 import { InvalidFilesAlert } from "@/components/capture/invalid-files-alert";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { PatientSessionNotice } from "@/components/capture/patient-session-notice";
@@ -35,7 +36,8 @@ export function StartPatientScreen({
   const { addFiles, rejectedFileNames, clearRejectedFiles } =
     usePatientSession();
 
-  const openScanPicker = () => scanInputRef.current?.click();
+  const [scannerOpen, setScannerOpen] = useState(false);
+  const openScanPicker = () => setScannerOpen(true); // custom scanner
   const openImportPicker = () => importInputRef.current?.click();
 
   // Read files, add to session, then reset so re-picking fires again.
@@ -53,6 +55,22 @@ export function StartPatientScreen({
       router.push("/documents");
     }
   };
+
+  if (scannerOpen) {
+    return (
+      <DocumentScanner
+        onAccepted={(file) => {
+          const { added } = addFiles([file], "camera");
+          if (added.length > 0) {
+            onFilesSelected?.(added.map((doc) => doc.file), "camera");
+            router.push("/documents");
+          }
+        }}
+        onClose={() => setScannerOpen(false)}
+        onImportFallback={() => { setScannerOpen(false); openImportPicker(); }}
+      />
+    );
+  }
 
   return (
     <MobilePageShell>

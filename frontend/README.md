@@ -27,17 +27,19 @@ On iPhone, open over HTTPS (or localhost) so camera capture works.
 app/                 Routes, root layout, globals.css (design tokens)
   page.tsx           Home (/) = mobile start screen
   documents/         /documents = mobile document-collection view
+  extracting/        /extracting = extraction waiting screen
   layout.tsx         html/body, metadata, viewport (safe-area), session provider
   globals.css        Tailwind + shadcn + PaperBridge semantic tokens
 
 components/
   brand/             PaperBridgeLogo
   capture/           Patient-session UI (start screen, document collection, ...)
+  extraction/        Extraction waiting screen + typed adapter
   session/           PatientSessionProvider + usePatientSession (shared memory state)
   ui/                shadcn/ui primitives (button, card, alert, dialog) — generated
 
 hooks/               useDocumentSelection (local in-memory state)
-lib/                 document-selection helpers + utils (cn)
+lib/                 document-selection + extraction-adapter helpers + utils (cn)
 types/               Shared types (DocumentSource, SelectedDocument, ...)
 ```
 

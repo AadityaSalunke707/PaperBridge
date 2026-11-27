@@ -75,6 +75,15 @@ export function DocumentCollection() {
 
   const count = documents.length;
 
+  // Start extraction through the session; prevent duplicate submissions.
+  const extractingRef = useRef(false);
+  const startExtraction = () => {
+    if (count === 0 || extractingRef.current) return;
+    extractingRef.current = true;
+    router.push("/extracting"); // documents preserved in shared session
+    // allow again if navigating back; reset on unmount not needed
+  };
+
   return (
     <MobilePageShell>
       {/* Header: back + branding. */}
@@ -177,19 +186,17 @@ export function DocumentCollection() {
         onChange={(event) => handleAdd(event, "import")}
       />
 
-      {/* Main bottom action — disabled for this step. */}
+      {/* Main bottom action — starts extraction; needs ≥1 document. */}
       <div className="sticky bottom-0 mt-auto bg-background pt-4 pb-[env(safe-area-inset-bottom)]">
         <Button
           type="button"
-          disabled
-          aria-disabled="true"
+          disabled={count === 0}
+          aria-disabled={count === 0}
+          onClick={startExtraction}
           className="min-h-12 w-full rounded-xl"
         >
           Extract information
         </Button>
-        <p className="mt-2 text-center text-sm text-text-secondary">
-          Extraction will be connected next.
-        </p>
       </div>
 
       {/* Image preview dialog — closing keeps the selection. */}

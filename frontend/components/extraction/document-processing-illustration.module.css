@@ -1,0 +1,12 @@
+.scanLine {
+  animation: scan 3s ease-in-out infinite alternate;
+}
+
+@keyframes scan {
+  from { transform: translateY(0); }
+  to { transform: translateY(60px); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .scanLine { animation: none; }
+}

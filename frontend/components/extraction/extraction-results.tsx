@@ -1,13 +1,12 @@
 "use client";
 
-import { useMemo, useState } from "react";
+import { useMemo, useRef, useState } from "react";
 
 import {
   ArrowLeft,
   CircleExclamationPoint,
   FileText,
   Info,
-  Stethoscope,
   TriangleExclamationPoint,
 } from "lucide-react";
 
@@ -22,14 +21,30 @@ import {
 } from "@/components/ui/dialog";
 import { isImageDocument } from "@/lib/document-selection";
 import {
+  DiagnosisCard,
+  DiagnosisEditor,
+  MedicationCard,
+  MedicationEditor,
+  diagnosisFields,
+  medicationFields,
+} from "@/components/extraction/review-items";
+import {
   toExtractionResultsView,
   UNSUPPORTED_RESULT_MESSAGE,
-  type DiagnosisItem,
   type DocumentSummary,
   type ExtractionWarning,
-  type MedicationItem,
 } from "@/lib/extraction-results";
 import type { ExtractionResponse } from "@/lib/extraction-adapter";
+import {
+  newDiagnosis,
+  newMedication,
+  saveFields,
+  toggleIncluded,
+  toReviewDraft,
+  type DiagnosisDraft,
+  type MedicationDraft,
+  type ReviewDraft,
+} from "@/lib/review-draft";
 import type { SelectedDocument } from "@/types/documents";
 
 /**
@@ -45,18 +60,89 @@ export function ExtractionResults({
   documents,
   onBackToDocuments,
   onRetry,
+  onDraftChange,
 }: {
   response: ExtractionResponse;
   documents: SelectedDocument[];
   onBackToDocuments: () => void;
   onRetry?: () => void;
+  /** Later approval integration: invalidate approval for output-affecting draft changes. */
+  onDraftChange?: (draft: ReviewDraft) => void;
 }) {
   const [previewDoc, setPreviewDoc] = useState<DocumentSummary | null>(null);
+  const [editing, setEditing] = useState<
+    | { kind: "diagnosis"; item: DiagnosisDraft }
+    | { kind: "medication"; item: MedicationDraft }
+    | null
+  >(null);
+  const manualId = useRef(0);
 
   const view = useMemo(
     () => safeView(response, documents),
     [response, documents],
   );
+  // Reset the editable draft only when a different extraction response arrives.
+  // No effect or rerender can mutate the original payload or retrigger extraction.
+  const [reviewState, setReviewState] = useState(() => ({
+    response,
+    draft: view ? toReviewDraft(view) : null,
+  }));
+  const draft = reviewState.response === response
+    ? reviewState.draft
+    : view ? toReviewDraft(view) : null;
+
+  const commit = (next: ReviewDraft) => {
+    setReviewState({ response, draft: next });
+    onDraftChange?.(next);
+  };
+  const saveDiagnosis = (edited: DiagnosisDraft) => {
+    if (!draft) return;
+    const existing = draft.diagnoses.find((item) => item.id === edited.id);
+    const previous = existing ?? newDiagnosis(edited.id);
+    const saved = saveFields(previous, edited, diagnosisFields);
+    if (existing && diagnosisFields.every((field) => existing[field] === saved[field])) {
+      setEditing(null);
+      return;
+    }
+    commit({
+      ...draft,
+      diagnoses: existing
+        ? draft.diagnoses.map((item) => item.id === edited.id ? saved : item)
+        : [...draft.diagnoses, saved],
+    });
+    setEditing(null);
+  };
+  const saveMedication = (edited: MedicationDraft) => {
+    if (!draft) return;
+    const existing = draft.medications.find((item) => item.id === edited.id);
+    const previous = existing ?? newMedication(edited.id);
+    const saved = saveFields(previous, edited, medicationFields);
+    if (existing && medicationFields.every((field) => existing[field] === saved[field])) {
+      setEditing(null);
+      return;
+    }
+    commit({
+      ...draft,
+      medications: existing
+        ? draft.medications.map((item) => item.id === edited.id ? saved : item)
+        : [...draft.medications, saved],
+    });
+    setEditing(null);
+  };
+  const toggleDiagnosis = (id: string) => {
+    if (!draft) return;
+    commit({
+      ...draft,
+      diagnoses: draft.diagnoses.map((item) => item.id === id ? toggleIncluded(item) : item),
+    });
+  };
+  const toggleMedication = (id: string) => {
+    if (!draft) return;
+    commit({
+      ...draft,
+      medications: draft.medications.map((item) => item.id === id ? toggleIncluded(item) : item),
+    });
+  };
 
   // Unsupported / no usable result.
   if (!view) {
@@ -95,7 +181,29 @@ export function ExtractionResults({
   }
 
   const count = view.documents.length;
-  const noClinical = view.diagnoses.length === 0 && view.medications.length === 0;
+  const diagnoses = draft?.diagnoses ?? [];
+  const medications = draft?.medications ?? [];
+  const includedDiagnoses = diagnoses.filter((item) => item.included);
+  const excludedDiagnoses = diagnoses.filter((item) => !item.included);
+  const includedMedications = medications.filter((item) => item.included);
+  const excludedMedications = medications.filter((item) => !item.included);
+  const noClinical = diagnoses.length === 0 && medications.length === 0;
+  const diagnosisCard = (item: DiagnosisDraft) => (
+    <DiagnosisCard
+      key={item.id} item={item} documents={view.documents}
+      onViewSource={setPreviewDoc}
+      onEdit={() => setEditing({ kind: "diagnosis", item })}
+      onToggle={() => toggleDiagnosis(item.id)}
+    />
+  );
+  const medicationCard = (item: MedicationDraft) => (
+    <MedicationCard
+      key={item.id} item={item} documents={view.documents}
+      onViewSource={setPreviewDoc}
+      onEdit={() => setEditing({ kind: "medication", item })}
+      onToggle={() => toggleMedication(item.id)}
+    />
+  );
 
   return (
     <MobilePageShell>
@@ -142,21 +250,24 @@ export function ExtractionResults({
           <h2 id="diagnoses-heading" className="text-lg font-semibold text-text-primary">
             Diagnoses
           </h2>
-          <span className="shrink-0 text-sm text-text-secondary">
-            {view.diagnoses.length}
-          </span>
+          <span className="shrink-0 text-sm text-text-secondary">{includedDiagnoses.length}</span>
         </div>
-        {view.diagnoses.length === 0 ? (
+        {diagnoses.length === 0 ? (
           <EmptyNote
             title="No diagnoses were identified in the extraction."
             body="Check the original document for missing information."
           />
         ) : (
-          <ul className="mt-3 flex flex-col gap-3">
-            {view.diagnoses.map((d) => (
-              <DiagnosisCard key={d.id} item={d} onViewSource={(src) => setPreviewDoc(src)} documents={view.documents} />
-            ))}
-          </ul>
+          includedDiagnoses.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedDiagnoses.map(diagnosisCard)}</ul>
+        )}
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "diagnosis", item: newDiagnosis(`manual-diagnosis-${++manualId.current}`) })}>
+          Add diagnosis
+        </Button>
+        {excludedDiagnoses.length > 0 && (
+          <details className="mt-4 rounded-xl border border-border bg-surface-subtle p-3">
+            <summary className="cursor-pointer text-sm font-medium text-text-primary">Excluded diagnoses ({excludedDiagnoses.length})</summary>
+            <ul className="mt-3 flex flex-col gap-3">{excludedDiagnoses.map(diagnosisCard)}</ul>
+          </details>
         )}
       </section>
 
@@ -166,21 +277,24 @@ export function ExtractionResults({
           <h2 id="medications-heading" className="text-lg font-semibold text-text-primary">
             Medications
           </h2>
-          <span className="shrink-0 text-sm text-text-secondary">
-            {view.medications.length}
-          </span>
+          <span className="shrink-0 text-sm text-text-secondary">{includedMedications.length}</span>
         </div>
-        {view.medications.length === 0 ? (
+        {medications.length === 0 ? (
           <EmptyNote
             title="No medications were identified in the extraction."
             body="Check the original document for missing information."
           />
         ) : (
-          <ul className="mt-3 flex flex-col gap-3">
-            {view.medications.map((m) => (
-              <MedicationCard key={m.id} item={m} onViewSource={(src) => setPreviewDoc(src)} documents={view.documents} />
-            ))}
-          </ul>
+          includedMedications.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedMedications.map(medicationCard)}</ul>
+        )}
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "medication", item: newMedication(`manual-medication-${++manualId.current}`) })}>
+          Add medication
+        </Button>
+        {excludedMedications.length > 0 && (
+          <details className="mt-4 rounded-xl border border-border bg-surface-subtle p-3">
+            <summary className="cursor-pointer text-sm font-medium text-text-primary">Excluded medications ({excludedMedications.length})</summary>
+            <ul className="mt-3 flex flex-col gap-3">{excludedMedications.map(medicationCard)}</ul>
+          </details>
         )}
       </section>
 
@@ -207,6 +321,12 @@ export function ExtractionResults({
           {previewDoc ? <SourcePreview doc={previewDoc} /> : null}
         </DialogContent>
       </Dialog>
+      {editing?.kind === "diagnosis" && (
+        <DiagnosisEditor key={editing.item.id} item={editing.item} onSave={saveDiagnosis} onClose={() => setEditing(null)} />
+      )}
+      {editing?.kind === "medication" && (
+        <MedicationEditor key={editing.item.id} item={editing.item} onSave={saveMedication} onClose={() => setEditing(null)} />
+      )}
     </MobilePageShell>
   );
 }
@@ -335,107 +455,6 @@ function documentStatusLabel(status: DocumentSummary["status"]): string {
   if (status === "processed") return "Processed";
   if (status === "failed") return "Processing failed";
   return "Status unavailable";
-}
-
-/* ---------- clinical items ---------- */
-
-function SourceChips({
-  item,
-  documents,
-  onViewSource,
-}: {
-  item: { sourceName?: string; sourceDocumentId?: string; page?: number; sourceDate?: string };
-  documents: DocumentSummary[];
-  onViewSource: (doc: DocumentSummary) => void;
-}) {
-  const doc = item.sourceDocumentId
-    ? documents.find((d) => d.id === item.sourceDocumentId)
-    : undefined;
-  return (
-    <div className="mt-2 flex flex-wrap items-center gap-2">
-      <span className="text-xs text-text-secondary break-words">
-        {item.sourceName ? `Source: ${item.sourceName}` : "Source document not identified"}
-        {item.page ? ` · page ${item.page}` : ""}
-        {item.sourceDate ? ` · ${item.sourceDate}` : ""}
-      </span>
-      {doc ? (
-        <Button
-          type="button"
-          variant="ghost"
-          size="sm"
-          className="min-h-9 rounded-lg"
-          onClick={() => onViewSource(doc)}
-          aria-label={`View source ${doc.name}`}
-        >
-          View source
-        </Button>
-      ) : (
-        <span className="text-xs text-text-muted">Source preview unavailable</span>
-      )}
-    </div>
-  );
-}
-
-function DiagnosisCard({
-  item,
-  documents,
-  onViewSource,
-}: {
-  item: DiagnosisItem;
-  documents: DocumentSummary[];
-  onViewSource: (doc: DocumentSummary) => void;
-}) {
-  return (
-    <li id={item.id} className="scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
-      <div className="flex items-start gap-3">
-        <Stethoscope aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
-        <div className="min-w-0 flex-1">
-          <p className="break-words text-base leading-relaxed text-text-primary">{item.description}</p>
-          {/* No certainty/status invented; original wording preserved. */}
-          <SourceChips item={item} documents={documents} onViewSource={onViewSource} />
-        </div>
-      </div>
-    </li>
-  );
-}
-
-function MedicationCard({
-  item,
-  documents,
-  onViewSource,
-}: {
-  item: MedicationItem;
-  documents: DocumentSummary[];
-  onViewSource: (doc: DocumentSummary) => void;
-}) {
-  return (
-    <li id={item.id} className="scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
-      <p className="break-words text-base font-semibold leading-relaxed text-text-primary">
-        {item.substance ?? "Ingredient not identified"}
-      </p>
-      {/* Original full wording preserved; no unit conversion. */}
-      <p className="mt-1 break-words text-sm leading-relaxed text-text-secondary">{item.text}</p>
-      <dl className="mt-2 grid grid-cols-1 gap-1 text-sm sm:grid-cols-2">
-        <Field label="Strength" value={item.strength} missing="Strength not identified" />
-        <Field label="Instructions" value={item.schedule} missing="Instructions not identified" />
-      </dl>
-      {item.missingFields.length > 0 && (
-        <p className="mt-2 text-xs text-text-muted">
-          Not identified by extraction (not necessarily unreadable). Check the original.
-        </p>
-      )}
-      <SourceChips item={item} documents={documents} onViewSource={onViewSource} />
-    </li>
-  );
-}
-
-function Field({ label, value, missing }: { label: string; value: string | null; missing: string }) {
-  return (
-    <div className="flex gap-2">
-      <dt className="shrink-0 font-medium text-text-secondary">{label}:</dt>
-      <dd className="min-w-0 break-words text-text-primary">{value ?? <span className="text-text-muted">{missing}</span>}</dd>
-    </div>
-  );
 }
 
 function EmptyNote({ title, body }: { title: string; body: string }) {

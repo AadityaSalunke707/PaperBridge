@@ -3,13 +3,16 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
+import { ArrowLeft, Check, Eye, FileText } from "lucide-react";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
+import { DocumentProcessingIllustration } from "@/components/extraction/document-processing-illustration";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
 import { createBackendExtractionAdapter, type ExtractionAdapter, type ExtractionResponse } from "@/lib/extraction-adapter";
 import { ExtractionResults } from "@/components/extraction/extraction-results";
+import type { SelectedDocument } from "@/types/documents";
 
 type Phase = "processing" | "success" | "error";
 
@@ -128,7 +131,7 @@ export function ExtractionProcessing({
   }
 
   return (
-    <MobilePageShell>
+    <MobilePageShell className="min-h-dvh pb-[calc(env(safe-area-inset-bottom)+1.25rem)]">
       <header className="flex items-center gap-3">
         <PaperBridgeLogo />
         <span className="text-[21px] font-semibold tracking-tight text-text-primary">
@@ -136,31 +139,28 @@ export function ExtractionProcessing({
         </span>
       </header>
 
-      {/* Live region announces short status only; full results NOT repeated. */}
-      <div aria-live="polite" aria-atomic="true" className="mt-8">
+      <div className="mt-5" aria-live={phase === "error" ? "polite" : undefined} aria-atomic={phase === "error" ? "true" : undefined}>
         {phase === "processing" && <ProcessingView count={count} documents={documents} />}
         {phase === "error" && (
           <ErrorView onRetry={startNewAttempt} onBackToDocuments={backToDocuments} />
         )}
-        {phase === "success" && <span className="sr-only">Extraction complete. Results loaded.</span>}
       </div>
 
       {phase === "processing" && (
-        <div className="mt-4">
+        <div className="mt-auto pt-6">
           {/* Not "Cancel extraction": cancellation only if backend supports it. */}
           <Button
             type="button"
-            variant="ghost"
-            className="min-h-12 w-full rounded-xl"
+            variant="outline"
+            className="min-h-12 w-full rounded-xl border-primary text-primary hover:border-primary-hover hover:bg-primary-soft hover:text-primary-hover"
             onClick={backToDocuments}
           >
+            <ArrowLeft aria-hidden="true" className="size-4" />
             Back to documents
           </Button>
-          {!resolvedAdapter.supportsCancellation && (
-            <p className="mt-2 text-center text-sm text-text-secondary">
-              Returning doesn&rsquo;t necessarily stop processing on the server.
-            </p>
-          )}
+          <p className="mt-2 text-center text-sm text-text-secondary">
+            Processing may continue if you go back.
+          </p>
         </div>
       )}
 
@@ -173,41 +173,79 @@ function ProcessingView({
   documents,
 }: {
   count: number;
-  documents: { id: string; name: string }[];
+  documents: SelectedDocument[];
 }) {
   return (
     <section aria-labelledby="processing-heading">
-      <Spinner />
+      <WorkflowIndicator />
+      <div className="mt-6 max-[380px]:mt-4">
+        <DocumentProcessingIllustration />
+      </div>
       <h1
         id="processing-heading"
-        className="mt-4 text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary"
+        className="mt-5 text-center text-[clamp(1.75rem,7vw,2rem)] font-bold leading-tight tracking-tight text-text-primary max-[380px]:mt-3"
       >
-        Reading your documents
+        Reading your {count === 1 ? "document" : "documents"}
       </h1>
-      <p className="mt-2 text-base leading-relaxed text-text-secondary">
-        We&rsquo;re preparing the information for your review.
+      <p className="mx-auto mt-2 max-w-sm text-center text-base leading-relaxed text-text-secondary">
+        Preparing diagnoses and medications for your review.
       </p>
 
-      <p className="mt-4 text-sm text-text-secondary">
-        {count} {count === 1 ? "document" : "documents"}
+      <p role="status" className="mt-6 text-sm font-medium text-text-secondary">
+        Processing {count === 1 ? "document" : `${count} documents`}
       </p>
-
-      <ul className="mt-3 flex flex-col gap-2">
+      <ul className="mt-3 flex flex-col gap-2" aria-label="Selected documents">
         {documents.map((doc) => (
           <li
             key={doc.id}
-            className="truncate rounded-xl border border-border bg-surface px-3 py-2 text-sm text-text-primary"
-            title={doc.name}
+            className="flex min-w-0 items-center gap-3 rounded-xl border border-border bg-surface p-3"
           >
-            {doc.name}
+            <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface-subtle text-primary">
+              <FileText className="size-5" />
+            </span>
+            <span className="min-w-0 text-sm font-medium leading-5 text-text-primary [overflow-wrap:anywhere] line-clamp-2" title={doc.name}>
+              {doc.name}
+            </span>
           </li>
         ))}
       </ul>
 
-      <p className="mt-6 text-sm leading-relaxed text-text-secondary">
-        You&rsquo;ll review and approve the results before copying.
+      <p className="mt-4 text-sm leading-relaxed text-text-secondary">
+        Keep this page open while processing.
       </p>
+      <div className="mt-5 flex gap-3 rounded-2xl border border-border bg-surface-subtle p-4">
+        <Eye aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+        <div>
+          <h2 className="font-semibold text-text-primary">You stay in control</h2>
+          <p className="mt-1 text-sm leading-relaxed text-text-secondary">
+            Check and approve the extracted information before copying.
+          </p>
+        </div>
+      </div>
     </section>
+  );
+}
+
+function WorkflowIndicator() {
+  return (
+    <ol aria-label="Workflow" className="flex items-start gap-1 text-center text-xs font-medium sm:text-sm">
+      <li className="flex min-w-0 flex-1 flex-col items-center gap-1 text-success-text">
+        <span className="flex size-6 items-center justify-center rounded-full bg-success-background">
+          <Check aria-hidden="true" className="size-4" />
+        </span>
+        <span>Documents <span className="sr-only">completed</span></span>
+      </li>
+      <li aria-hidden="true" className="mt-3 h-px min-w-2 flex-1 bg-border-strong" />
+      <li aria-current="step" className="flex min-w-0 flex-1 flex-col items-center gap-1 text-primary">
+        <span className="size-6 rounded-full border-[6px] border-primary bg-surface" />
+        <span>Extracting <span className="sr-only">current step</span></span>
+      </li>
+      <li aria-hidden="true" className="mt-3 h-px min-w-2 flex-1 bg-border-strong" />
+      <li className="flex min-w-0 flex-1 flex-col items-center gap-1 text-text-muted">
+        <span className="flex size-6 items-center justify-center rounded-full border border-border-strong bg-surface">3</span>
+        <span>Review <span className="sr-only">pending</span></span>
+      </li>
+    </ol>
   );
 }
 
@@ -245,14 +283,3 @@ function ErrorView({
     </section>
   );
 }
-
-function Spinner() {
-  return (
-    <span
-      role="status"
-      aria-label="Loading"
-      className="inline-block size-8 animate-spin rounded-full border-[3px] border-primary-soft border-t-primary motion-reduce:animate-none"
-    />
-  );
-}
-

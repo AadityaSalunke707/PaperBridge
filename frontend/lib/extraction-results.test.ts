@@ -75,7 +75,19 @@ function extraction(
   flag?: string,
 ): OcrSuccessResponse {
   return {
-    diagnoses: diagnosis ? [{ text: diagnosis, page: 1 }] : [],
+    diagnoses: diagnosis
+      ? [
+          {
+            text: diagnosis,
+            page: 1,
+            name: diagnosis,
+            diagnosedAt: null,
+            status: null,
+            severity: null,
+            icdCode: null,
+          },
+        ]
+      : [],
     allergies: [],
     medications: medication
       ? [
@@ -83,7 +95,13 @@ function extraction(
             text: medication,
             page: 1,
             substance: "Synthetic ingredient",
-            strengthMg: "10 mg",
+            dosage: "10",
+            dosageUnit: "mg",
+            administration: null,
+            frequency: null,
+            timing: "Once daily",
+            status: "current",
+            specialInstructions: null,
             schedule: "Once daily",
           },
         ]

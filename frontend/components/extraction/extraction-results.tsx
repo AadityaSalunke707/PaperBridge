@@ -31,6 +31,7 @@ import {
   medicationFields,
 } from "@/components/extraction/review-items";
 import {
+  getDocumentExtractionDetails,
   toExtractionResultsView,
   UNSUPPORTED_RESULT_MESSAGE,
   type DocumentSummary,
@@ -78,6 +79,9 @@ export function ExtractionResults({
   >(null);
   const { clinical, updateDraft, setConfirmed } = usePatientSession();
   const [screen, setScreen] = useState<"review" | "check" | "approved" | "changes">("review");
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(
+    null,
+  );
   const reviewScroll = useRef(0);
   const returnToReview = (section?: string) => {
     setScreen("review");
@@ -91,6 +95,13 @@ export function ExtractionResults({
     () => safeView(response, documents),
     [response, documents],
   );
+  const selectedDocument =
+    view?.documents.find((doc) => doc.id === selectedDocumentId) ??
+    view?.documents[0] ??
+    null;
+  const selectedDocumentIndex = selectedDocument
+    ? view?.documents.findIndex((doc) => doc.id === selectedDocument.id) ?? -1
+    : -1;
   const draft = clinical?.response === response ? clinical.draft : null;
 
   const commit = (next: ReviewDraft) => {
@@ -145,6 +156,26 @@ export function ExtractionResults({
       medications: draft.medications.map((item) => item.id === id ? toggleIncluded(item) : item),
     });
   };
+  const startNewDiagnosis = () => {
+    const item = newDiagnosis(`manual-diagnosis-${crypto.randomUUID()}`);
+    if (selectedDocument) {
+      item.source = {
+        documentId: selectedDocument.id,
+        documentName: selectedDocument.name,
+      };
+    }
+    setEditing({ kind: "diagnosis", item, isNew: true });
+  };
+  const startNewMedication = () => {
+    const item = newMedication(`manual-medication-${crypto.randomUUID()}`);
+    if (selectedDocument) {
+      item.source = {
+        documentId: selectedDocument.id,
+        documentName: selectedDocument.name,
+      };
+    }
+    setEditing({ kind: "medication", item, isNew: true });
+  };
 
   if (screen !== "review" && view && draft) {
     return <ApprovalFlow
@@ -191,12 +222,28 @@ export function ExtractionResults({
   }
 
   const count = view.documents.length;
-  const diagnoses = draft?.diagnoses ?? [];
-  const medications = draft?.medications ?? [];
+  const selectedDetails = selectedDocument
+    ? getDocumentExtractionDetails(view, selectedDocument.id)
+    : null;
+  const diagnoses = selectedDocument
+    ? (draft?.diagnoses ?? []).filter(
+        (item) =>
+          item.source.documentId === selectedDocument.id ||
+          (view.documents.length === 1 && !item.source.documentId),
+      )
+    : [];
+  const medications = selectedDocument
+    ? (draft?.medications ?? []).filter(
+        (item) =>
+          item.source.documentId === selectedDocument.id ||
+          (view.documents.length === 1 && !item.source.documentId),
+      )
+    : [];
   const includedDiagnoses = diagnoses.filter((item) => item.included);
   const excludedDiagnoses = diagnoses.filter((item) => !item.included);
   const includedMedications = medications.filter((item) => item.included);
   const excludedMedications = medications.filter((item) => !item.included);
+  const warnings = selectedDetails?.warnings ?? view.warnings;
   const diagnosisCard = (item: DiagnosisDraft) => (
     <DiagnosisCard
       key={item.id} item={item} documents={view.documents}
@@ -224,26 +271,56 @@ export function ExtractionResults({
       </nav>
 
       {/* Patient identity — never invented; not "verified". */}
-      <section className="mt-4 rounded-xl bg-surface-subtle px-3 py-2" aria-label="Patient identity">
+      <section className="mt-4 rounded-xl border border-border bg-surface-subtle px-3 py-3" aria-label="Patient identity">
         <div className="flex items-start gap-3">
-          <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
-          <p className="text-sm leading-relaxed text-text-secondary">
+          {view.identity.status === "names-agree" ? (
+            <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+          ) : (
+            <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning-text" />
+          )}
+          <div className="min-w-0 flex-1">
+            <h2 className="font-semibold text-text-primary">Patient identity check</h2>
+            <p className="mt-1 text-sm leading-relaxed text-text-secondary">
             {view.identity.note}
-          </p>
+            </p>
+            {view.identity.documents.length > 0 && (
+              <ul className="mt-3 flex flex-col gap-2">
+                {view.identity.documents.map((identityDocument, index) => (
+                  <li key={identityDocument.documentId} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
+                    <span className="min-w-0 break-words font-medium text-text-primary">
+                      Document {index + 1}: {identityDocument.documentName}
+                    </span>
+                    <span className="text-text-secondary">
+                      {identityDocument.patientName
+                        ? `Name read: ${identityDocument.patientName.name}`
+                        : "Patient name not identified"}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         </div>
       </section>
 
       {/* Warning summary. */}
-      <WarningSummary warnings={view.warnings} documents={view.documents} onViewDocument={setPreviewDoc} />
+      <WarningSummary warnings={warnings} documents={view.documents} onViewDocument={setPreviewDoc} />
 
       {/* Document list. */}
       <section className="mt-6" aria-labelledby="documents-heading">
         <h2 id="documents-heading" className="text-lg font-semibold text-text-primary">
-          Documents
+          Choose a document to review
         </h2>
         <ul className="mt-3 flex flex-col gap-2">
-          {view.documents.map((doc) => (
-            <DocumentRow key={doc.id} doc={doc} onView={() => setPreviewDoc(doc)} />
+          {view.documents.map((doc, index) => (
+            <DocumentRow
+              key={doc.id}
+              doc={doc}
+              index={index}
+              selected={doc.id === selectedDocument?.id}
+              onSelect={() => setSelectedDocumentId(doc.id)}
+              onView={() => setPreviewDoc(doc)}
+            />
           ))}
         </ul>
       </section>
@@ -252,7 +329,7 @@ export function ExtractionResults({
       <section className="mt-8" aria-labelledby="diagnoses-heading">
         <div className="flex items-baseline justify-between gap-3">
           <h2 id="diagnoses-heading" className="scroll-mt-6 text-lg font-semibold text-text-primary">
-            Diagnoses
+            Diagnoses{selectedDocument ? ` · Document ${selectedDocumentIndex + 1}` : ""}
           </h2>
           <span className="shrink-0 text-sm text-text-secondary">{includedDiagnoses.length}</span>
         </div>
@@ -264,7 +341,7 @@ export function ExtractionResults({
         ) : (
           includedDiagnoses.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedDiagnoses.map(diagnosisCard)}</ul>
         )}
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "diagnosis", item: newDiagnosis(`manual-diagnosis-${crypto.randomUUID()}`), isNew: true })}>
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={startNewDiagnosis}>
           Add diagnosis
         </Button>
         {excludedDiagnoses.length > 0 && (
@@ -279,7 +356,7 @@ export function ExtractionResults({
       <section className="mt-8" aria-labelledby="medications-heading">
         <div className="flex items-baseline justify-between gap-3">
           <h2 id="medications-heading" className="scroll-mt-6 text-lg font-semibold text-text-primary">
-            Medications
+            Medications{selectedDocument ? ` · Document ${selectedDocumentIndex + 1}` : ""}
           </h2>
           <span className="shrink-0 text-sm text-text-secondary">{includedMedications.length}</span>
         </div>
@@ -291,7 +368,7 @@ export function ExtractionResults({
         ) : (
           includedMedications.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedMedications.map(medicationCard)}</ul>
         )}
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={() => setEditing({ kind: "medication", item: newMedication(`manual-medication-${crypto.randomUUID()}`), isNew: true })}>
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={startNewMedication}>
           Add medication
         </Button>
         {excludedMedications.length > 0 && (
@@ -423,14 +500,27 @@ function scrollToId(id: string) {
 
 /* ---------- documents ---------- */
 
-function DocumentRow({ doc, onView }: { doc: DocumentSummary; onView: () => void }) {
+function DocumentRow({
+  doc,
+  index,
+  selected,
+  onSelect,
+  onView,
+}: {
+  doc: DocumentSummary;
+  index: number;
+  selected: boolean;
+  onSelect: () => void;
+  onView: () => void;
+}) {
   return (
-    <li id={`doc-${doc.id}`} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-3">
+    <li id={`doc-${doc.id}`} className={`min-w-0 scroll-mt-4 rounded-2xl border bg-surface p-3 ${selected ? "border-primary ring-1 ring-primary" : "border-border"}`}>
       <div className="flex min-w-0 items-start gap-3">
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
         <FileText aria-hidden="true" className="size-5" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+        <span className="text-sm font-semibold text-text-secondary">Document {index + 1}</span>
         <span className="line-clamp-2 [overflow-wrap:anywhere] text-base font-medium leading-snug text-text-primary" title={doc.name}>{doc.name}</span>
         <span className="text-sm text-text-secondary">{documentStatusLabel(doc.status)}</span>
         {typeof doc.pageCount === "number" ? (
@@ -442,9 +532,20 @@ function DocumentRow({ doc, onView }: { doc: DocumentSummary; onView: () => void
         <span className="text-xs text-text-secondary">Document date not identified.</span>
       </span>
       </div>
-      <Button type="button" variant="outline" onClick={onView} aria-label={`Preview ${doc.name}`} className="mt-3 min-h-11 rounded-xl text-primary">
-        Preview
-      </Button>
+      <div className="mt-3 flex flex-wrap gap-2">
+        <Button
+          type="button"
+          variant={selected ? "default" : "outline"}
+          onClick={onSelect}
+          aria-pressed={selected}
+          className="min-h-11 rounded-xl"
+        >
+          {selected ? "Currently reviewing" : `Review Document ${index + 1}`}
+        </Button>
+        <Button type="button" variant="outline" onClick={onView} aria-label={`Preview ${doc.name}`} className="min-h-11 rounded-xl text-primary">
+          Preview
+        </Button>
+      </div>
     </li>
   );
 }

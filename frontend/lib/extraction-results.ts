@@ -6,6 +6,11 @@ import type {
   MedicationEntry,
   OcrSuccessResponse,
 } from "@/lib/extraction-adapter";
+import {
+  comparePatientNames,
+  extractPatientName,
+  type PatientIdentityComparison,
+} from "@/lib/patient-identity";
 import type { SelectedDocument } from "@/types/documents";
 
 /**
@@ -24,7 +29,8 @@ import type { SelectedDocument } from "@/types/documents";
  *   diagnoses/allergies: { text, page }
  *   medications: { text, page, substance, strengthMg, schedule }
  *   `strengthMg` = original "…mg" match only; `text` keeps full wording.
- * NO patient identity, NO document date, NO clinical status/qualifier,
+ * Patient names are conservatively parsed from OCR text; identity is not
+ * verified. NO document date, NO clinical status/qualifier,
  * NO medication form/product-name mapping, NO source quote/coordinates,
  * NO confidence score, NO conflict detection, NO cross-document match.
  */
@@ -106,16 +112,18 @@ export type ExtractionResultsView = {
   /** No usable extraction result / unsupported shape. */
   hasUsableResult: boolean;
   /**
-   * Patient identity. Backend provides NO identity fields; we never
-   * invent a name. `checked` is always false here.
+   * Patient-name comparison from OCR pages; matching names do not verify
+   * identity.
    */
-  identity: { checked: false; note: string };
+  identity: PatientIdentityComparison;
   /** Document date availability. Backend provides none. */
   documentDateAvailable: false;
 };
 
-const IDENTITY_NOTE =
-  "Patient identity could not be checked from the extracted information.";
+export type DocumentExtractionDetails = Pick<
+  ExtractionResultsView,
+  "diagnoses" | "medications" | "warnings"
+>;
 
 /* ---------- shape guards (no `any`, no crash) ---------- */
 
@@ -181,7 +189,11 @@ export function toExtractionResultsView(
 
   // --- Document summaries (processing status only if known). ---
   const documents: DocumentSummary[] = perDoc.map((d, index) => {
-    const sel = d.documentId ? selectedById.get(d.documentId) : undefined;
+    const sel = d.documentId
+      ? selectedById.get(d.documentId)
+      : selectedDocuments.length === 1
+        ? selectedDocuments[0]
+        : undefined;
     const id = d.documentId ?? sel?.id ?? `doc-${index}`;
     const name = d.name ?? sel?.name ?? `Document ${index + 1}`;
     return {
@@ -212,13 +224,42 @@ export function toExtractionResultsView(
     }
   }
 
+  const identity = comparePatientNames(
+    selectedDocuments.map((selectedDocument) => {
+      const result =
+        perDoc.find(
+          (document) => document.documentId === selectedDocument.id,
+        ) ??
+        (selectedDocuments.length === 1 &&
+        perDoc.length === 1 &&
+        !perDoc[0].documentId
+          ? perDoc[0]
+          : undefined);
+      const patientName =
+        result?.status === "processed" && result.body
+          ? extractPatientName(result.body.rawPages)
+          : null;
+
+      return {
+        documentId: selectedDocument.id,
+        documentName: selectedDocument.name,
+        status: result?.status ?? "unknown",
+        patientName,
+      };
+    }),
+  );
+
   const processedCount = perDoc.filter((d) => d.status === "processed").length;
   const failedCount = perDoc.filter((d) => d.status === "failed").length;
   const totalCount = documents.length;
 
   // --- Clinical items + backend warnings per document. ---
   perDoc.forEach((d, docIndex) => {
-    const sel = d.documentId ? selectedById.get(d.documentId) : undefined;
+    const sel = d.documentId
+      ? selectedById.get(d.documentId)
+      : selectedDocuments.length === 1
+        ? selectedDocuments[0]
+        : undefined;
     const sourceDocumentId = d.documentId ?? sel?.id;
     const sourceName = d.name ?? sel?.name ?? `Document ${docIndex + 1}`;
     const body = d.body;
@@ -298,8 +339,29 @@ export function toExtractionResultsView(
     totalCount,
     partial: failedCount > 0,
     hasUsableResult,
-    identity: { checked: false, note: IDENTITY_NOTE },
+    identity,
     documentDateAvailable: false,
+  };
+}
+
+export function getDocumentExtractionDetails(
+  view: ExtractionResultsView,
+  documentId: string,
+): DocumentExtractionDetails {
+  const allowUnattributedItems = view.documents.length === 1;
+  const belongsToDocument = (item: {
+    sourceDocumentId?: string;
+  }) =>
+    item.sourceDocumentId === documentId ||
+    (allowUnattributedItems && !item.sourceDocumentId);
+
+  return {
+    diagnoses: view.diagnoses.filter(belongsToDocument),
+    medications: view.medications.filter(belongsToDocument),
+    warnings: view.warnings.filter(
+      (warning) =>
+        !warning.sourceDocumentId || warning.sourceDocumentId === documentId,
+    ),
   };
 }
 

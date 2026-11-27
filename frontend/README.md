@@ -58,7 +58,8 @@ types/               Shared types (DocumentSource, SelectedDocument, ...)
 - **`onFilesSelected(files, source)`** (`source`: `"camera" | "import"`) is the integration boundary; it does not upload. `MAX_FILE_SIZE_BYTES` / `MAX_DOCUMENT_COUNT` are `null` pending backend agreement. Supported types (JPEG/PNG/PDF) are configuration.
 - **HEIC/iPhone:** support flagged as a backend integration requirement; files are never silently relabelled.
 - Clinical output formatting is kept separate from presentation; no clinical claims in UI.
-- No OCR, patient matching, approval, pairing, or upload in this layer yet.
+- The results view compares patient names found in explicit patient-name fields and German discharge-letter subject/narrative lines in returned OCR pages. Conflicting or unreadable names are flagged for review; matching names do not verify identity. The comparison stays in memory and is not logged.
+- No patient verification, approval, pairing, or transfer to hospital software is implemented.
 
 ## UI states implemented (first screen)
 

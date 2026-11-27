@@ -3,16 +3,20 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Eye, FileText } from "lucide-react";
+import { ArrowLeft, Check, Eye } from "lucide-react";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { DocumentProcessingIllustration } from "@/components/extraction/document-processing-illustration";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
-import { createBackendExtractionAdapter, type ExtractionAdapter, type ExtractionResponse } from "@/lib/extraction-adapter";
+import {
+  createBackendExtractionAdapter,
+  type ExtractionAdapter,
+  type ExtractionProgress,
+  type ExtractionResponse,
+} from "@/lib/extraction-adapter";
 import { ExtractionResults } from "@/components/extraction/extraction-results";
-import type { SelectedDocument } from "@/types/documents";
 
 type Phase = "processing" | "success" | "error";
 
@@ -40,6 +44,19 @@ export function ExtractionProcessing({
   const resolvedAdapter: ExtractionAdapter = adapter ?? defaultAdapter;
 
   const [phase, setPhase] = useState<Phase>("processing");
+  const [documentProgress, setDocumentProgress] = useState<ExtractionProgress[]>(
+    () =>
+      documents.map((document, index) => ({
+        documentId: document.id,
+        documentName: document.name,
+        index: index + 1,
+        total: documents.length,
+        status: "queued",
+      })),
+  );
+  const [errorMessage, setErrorMessage] = useState(
+    "We couldn’t process your documents.",
+  );
 
   // Attempt tracking: no duplicate submissions; ignore late/abandoned.
   const attemptSeqRef = useRef(0);
@@ -63,9 +80,36 @@ export function ExtractionProcessing({
     if (activeAttemptRef.current !== null) return; // no duplicate submissions
     activeAttemptRef.current = attemptId;
     setPhase("processing");
+    setErrorMessage("We couldn’t process your documents.");
+    setDocumentProgress(
+      documentsRef.current.map((document, index, currentDocuments) => ({
+        documentId: document.id,
+        documentName: document.name,
+        index: index + 1,
+        total: currentDocuments.length,
+        status: "queued",
+      })),
+    );
 
     try {
-      const outcome = await adapterRef.current.extract(documentsRef.current);
+      const outcome = await adapterRef.current.extract(
+        documentsRef.current,
+        (progress) => {
+          if (
+            !mountedRef.current ||
+            attemptSeqRef.current !== attemptId
+          ) {
+            return;
+          }
+          setDocumentProgress((current) =>
+            current.map((document) =>
+              document.documentId === progress.documentId
+                ? progress
+                : document,
+            ),
+          );
+        },
+      );
 
       // Ignore late responses from an abandoned/superseded attempt.
       if (!mountedRef.current || attemptSeqRef.current !== attemptId) return;
@@ -75,10 +119,12 @@ export function ExtractionProcessing({
         setExtractionRef.current(outcome.response);
         setPhase("success");
       } else {
+        setErrorMessage(outcome.message);
         setPhase("error"); // single honest failure; no partial success
       }
     } catch {
       if (!mountedRef.current || attemptSeqRef.current !== attemptId) return;
+      setErrorMessage("Could not contact the extraction service. Try again.");
       setPhase("error"); // safe message; no raw error/patient data
     } finally {
       if (activeAttemptRef.current === attemptId) activeAttemptRef.current = null;
@@ -117,8 +163,6 @@ export function ExtractionProcessing({
     router.push("/documents");
   }, [router]);
 
-  const count = documents.length;
-
   // results screen (replaces placeholder) — rendered before shell return
   if (clinical) {
     return (
@@ -145,9 +189,16 @@ export function ExtractionProcessing({
       </header>
 
       <div className="mt-5" aria-live={phase === "error" ? "polite" : undefined} aria-atomic={phase === "error" ? "true" : undefined}>
-        {phase === "processing" && <ProcessingView count={count} documents={documents} />}
+        {phase === "processing" && (
+          <ProcessingView progress={documentProgress} />
+        )}
         {phase === "error" && (
-          <ErrorView onRetry={startNewAttempt} onBackToDocuments={backToDocuments} />
+          <ErrorView
+            message={errorMessage}
+            progress={documentProgress}
+            onRetry={startNewAttempt}
+            onBackToDocuments={backToDocuments}
+          />
         )}
       </div>
 
@@ -173,13 +224,9 @@ export function ExtractionProcessing({
   );
 }
 
-function ProcessingView({
-  count,
-  documents,
-}: {
-  count: number;
-  documents: SelectedDocument[];
-}) {
+function ProcessingView({ progress }: { progress: ExtractionProgress[] }) {
+  const current = progress.find((document) => document.status === "processing");
+
   return (
     <section aria-labelledby="processing-heading">
       <WorkflowIndicator />
@@ -190,30 +237,17 @@ function ProcessingView({
         id="processing-heading"
         className="mt-5 text-center text-[clamp(1.75rem,7vw,2rem)] font-bold leading-tight tracking-tight text-text-primary max-[380px]:mt-3"
       >
-        Reading your {count === 1 ? "document" : "documents"}
+        {current
+          ? `Processing document ${current.index} of ${current.total}`
+          : "Preparing your documents"}
       </h1>
       <p className="mx-auto mt-2 max-w-sm text-center text-base leading-relaxed text-text-secondary">
-        Preparing diagnoses and medications for your review.
+        {current
+          ? `Now processing: ${current.documentName}`
+          : "Preparing diagnoses and medications for your review."}
       </p>
 
-      <p role="status" className="mt-6 text-sm font-medium text-text-secondary">
-        Processing {count === 1 ? "document" : `${count} documents`}
-      </p>
-      <ul className="mt-3 flex flex-col gap-2" aria-label="Selected documents">
-        {documents.map((doc) => (
-          <li
-            key={doc.id}
-            className="flex min-w-0 items-center gap-3 rounded-xl border border-border bg-surface p-3"
-          >
-            <span aria-hidden="true" className="flex size-10 shrink-0 items-center justify-center rounded-lg bg-surface-subtle text-primary">
-              <FileText className="size-5" />
-            </span>
-            <span className="min-w-0 text-sm font-medium leading-5 text-text-primary [overflow-wrap:anywhere] line-clamp-2" title={doc.name}>
-              {doc.name}
-            </span>
-          </li>
-        ))}
-      </ul>
+      <DocumentProgressList progress={progress} />
 
       <p className="mt-4 text-sm leading-relaxed text-text-secondary">
         Keep this page open while processing.
@@ -255,9 +289,13 @@ function WorkflowIndicator() {
 }
 
 function ErrorView({
+  message,
+  progress,
   onRetry,
   onBackToDocuments,
 }: {
+  message: string;
+  progress: ExtractionProgress[];
   onRetry: () => void;
   onBackToDocuments: () => void;
 }) {
@@ -270,8 +308,10 @@ function ErrorView({
         We couldn&rsquo;t process your documents.
       </h1>
       <p className="mt-2 text-base leading-relaxed text-text-secondary">
-        Your selected files are still here. Try again, or return to your documents.
+        {message} Your selected files are still here. Try again, or return to
+        your documents.
       </p>
+      <DocumentProgressList progress={progress} />
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <Button type="button" className="min-h-12 rounded-xl" onClick={onRetry}>
           Try again
@@ -286,5 +326,41 @@ function ErrorView({
         </Button>
       </div>
     </section>
+  );
+}
+
+function DocumentProgressList({
+  progress,
+}: {
+  progress: ExtractionProgress[];
+}) {
+  if (progress.length === 0) return null;
+
+  const statusLabel: Record<ExtractionProgress["status"], string> = {
+    queued: "Waiting",
+    processing: "Processing now",
+    complete: "Complete",
+    failed: "Failed",
+  };
+
+  return (
+    <ol
+      className="mt-4 flex flex-col gap-2"
+      aria-label="Document processing order"
+    >
+      {progress.map((document) => (
+        <li
+          key={document.documentId}
+          className="flex min-w-0 items-start justify-between gap-3 rounded-xl border border-border bg-surface p-3"
+        >
+          <span className="min-w-0 break-words text-sm text-text-primary">
+            {document.index}. {document.documentName}
+          </span>
+          <span className="shrink-0 text-xs text-text-secondary">
+            {statusLabel[document.status]}
+          </span>
+        </li>
+      ))}
+    </ol>
   );
 }

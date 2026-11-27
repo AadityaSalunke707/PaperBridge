@@ -7,6 +7,8 @@ const nextConfig: NextConfig = {
   },
   cacheComponents: true,
   partialPrefetching: true,
+  // Hide the on-screen dev indicator ("Cache disabled", etc.) in development.
+  devIndicators: false,
   turbopack: {
     rules: {
       "*.css": {

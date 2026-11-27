@@ -1,0 +1,213 @@
+@import "tailwindcss";
+@import "tw-animate-css";
+@import "shadcn/tailwind.css";
+
+@custom-variant dark (&:is(.dark *));
+
+/*
+ * PaperBridge design tokens (spec §7) on top of shadcn/ui token
+ * conventions. Light-only for now; dark variants remain inert.
+ */
+@theme inline {
+  /* Typography (spec §8): clean system font stack, no network font. */
+  --font-sans: var(--font-sans);
+  --font-mono: var(--font-mono);
+  --font-heading: var(--font-sans);
+
+  /* shadcn semantic colours, mapped to PaperBridge tokens. */
+  --color-background: var(--background);
+  --color-foreground: var(--foreground);
+  --color-card: var(--card);
+  --color-card-foreground: var(--card-foreground);
+  --color-popover: var(--popover);
+  --color-popover-foreground: var(--popover-foreground);
+  --color-primary: var(--primary);
+  --color-primary-foreground: var(--primary-foreground);
+  --color-secondary: var(--secondary);
+  --color-secondary-foreground: var(--secondary-foreground);
+  --color-muted: var(--muted);
+  --color-muted-foreground: var(--muted-foreground);
+  --color-accent: var(--accent);
+  --color-accent-foreground: var(--accent-foreground);
+  --color-destructive: var(--destructive);
+  --color-border: var(--border);
+  --color-input: var(--input);
+  --color-ring: var(--ring);
+
+  /* PaperBridge semantic tokens exposed to Tailwind utilities. */
+  --color-surface: var(--surface);
+  --color-surface-subtle: var(--surface-subtle);
+  --color-text-primary: var(--text-primary);
+  --color-text-secondary: var(--text-secondary);
+  --color-text-muted: var(--text-muted);
+  --color-primary-hover: var(--primary-hover);
+  --color-primary-soft: var(--primary-soft);
+  --color-primary-text: var(--primary-text);
+  --color-border-strong: var(--border-strong);
+  --color-success-background: var(--success-background);
+  --color-success-text: var(--success-text);
+  --color-warning-background: var(--warning-background);
+  --color-warning-text: var(--warning-text);
+  --color-warning-border: var(--warning-border);
+  --color-danger-background: var(--danger-background);
+  --color-danger-text: var(--danger-text);
+
+  /* shadcn chart/sidebar scales (kept defined for generated primitives). */
+  --color-sidebar-ring: var(--sidebar-ring);
+  --color-sidebar-border: var(--sidebar-border);
+  --color-sidebar-accent-foreground: var(--sidebar-accent-foreground);
+  --color-sidebar-accent: var(--sidebar-accent);
+  --color-sidebar-primary-foreground: var(--sidebar-primary-foreground);
+  --color-sidebar-primary: var(--sidebar-primary);
+  --color-sidebar-foreground: var(--sidebar-foreground);
+  --color-sidebar: var(--sidebar);
+  --color-chart-5: var(--chart-5);
+  --color-chart-4: var(--chart-4);
+  --color-chart-3: var(--chart-3);
+  --color-chart-2: var(--chart-2);
+  --color-chart-1: var(--chart-1);
+
+  /* Radii (spec §9): restrained rounding. */
+  --radius-sm: calc(var(--radius) * 0.6);
+  --radius-md: calc(var(--radius) * 0.8);
+  --radius-lg: var(--radius);
+  --radius-xl: calc(var(--radius) * 1.4);
+  --radius-2xl: calc(var(--radius) * 1.8);
+  --radius-3xl: calc(var(--radius) * 2.2);
+  --radius-4xl: calc(var(--radius) * 2.6);
+}
+
+:root {
+  /* ---- PaperBridge semantic colour tokens (spec §7) ---- */
+  --background: #f8f9fe;
+  --surface: #ffffff;
+  --surface-subtle: #f0f0fc;
+
+  --text-primary: #14243a;
+  --text-secondary: #526078;
+  --text-muted: #69758a;
+
+  --primary: #5853d9;
+  --primary-hover: #4944c4;
+  --primary-soft: #eeecff;
+  --primary-text: #ffffff;
+
+  --border: #e1e5ef;
+  --border-strong: #c9cedc;
+
+  --success-background: #dff4ec;
+  --success-text: #246b52;
+
+  --warning-background: #fff0d6;
+  --warning-text: #80511a;
+  --warning-border: #e8c991;
+
+  --danger-background: #fcecef;
+  --danger-text: #a53750;
+
+  /* ---- Typography (spec §8): system stack, no network font ---- */
+  --font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas,
+    monospace;
+
+  /* ---- shadcn aliases mapped onto PaperBridge tokens ---- */
+  --foreground: var(--text-primary);
+  --card: var(--surface);
+  --card-foreground: var(--text-primary);
+  --popover: var(--surface);
+  --popover-foreground: var(--text-primary);
+  --primary-foreground: var(--primary-text);
+  --secondary: var(--surface-subtle);
+  --secondary-foreground: var(--text-primary);
+  --muted: var(--surface-subtle);
+  --muted-foreground: var(--text-secondary);
+  --accent: var(--primary-soft);
+  --accent-foreground: var(--text-primary);
+  --destructive: var(--danger-text);
+  --input: var(--border);
+  --ring: var(--primary);
+  --radius: 0.75rem;
+
+  /* shadcn chart/sidebar scales (defined; unused by this screen). */
+  --chart-1: #5853d9;
+  --chart-2: #246b52;
+  --chart-3: #80511a;
+  --chart-4: #a53750;
+  --chart-5: #69758a;
+  --sidebar: var(--surface);
+  --sidebar-foreground: var(--text-primary);
+  --sidebar-primary: var(--primary);
+  --sidebar-primary-foreground: var(--primary-text);
+  --sidebar-accent: var(--primary-soft);
+  --sidebar-accent-foreground: var(--text-primary);
+  --sidebar-border: var(--border);
+  --sidebar-ring: var(--primary);
+}
+
+.dark {
+  --background: #14243a;
+  --foreground: #f8f9fe;
+  --card: #14243a;
+  --card-foreground: #f8f9fe;
+  --popover: #14243a;
+  --popover-foreground: #f8f9fe;
+  --primary: #a9a4f5;
+  --primary-foreground: #14243a;
+  --secondary: #1e2c42;
+  --secondary-foreground: #f8f9fe;
+  --muted: #1e2c42;
+  --muted-foreground: #a3acc0;
+  --accent: #1e2c42;
+  --accent-foreground: #f8f9fe;
+  --destructive: #e58a9e;
+  --border: rgb(248 249 254 / 12%);
+  --input: rgb(248 249 254 / 15%);
+  --ring: #a9a4f5;
+  --sidebar: #14243a;
+  --sidebar-foreground: #f8f9fe;
+  --sidebar-primary: #a9a4f5;
+  --sidebar-primary-foreground: #14243a;
+  --sidebar-accent: #1e2c42;
+  --sidebar-accent-foreground: #f8f9fe;
+  --sidebar-border: rgb(248 249 254 / 12%);
+  --sidebar-ring: #a9a4f5;
+}
+
+@layer base {
+  * {
+    @apply border-border outline-ring/50;
+  }
+
+  html {
+    @apply font-sans;
+  }
+
+  body {
+    @apply bg-background text-foreground;
+  }
+
+  /* Prevent horizontal overflow at 320px+ (spec §9, §14). */
+  html,
+  body {
+    overflow-x: clip;
+    max-width: 100%;
+  }
+
+  /* Visible keyboard focus (spec §14). */
+  :focus-visible {
+    outline: 2px solid var(--ring);
+    outline-offset: 2px;
+  }
+
+  /* Respect reduced-motion preference (spec §14). */
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
+  }
+}

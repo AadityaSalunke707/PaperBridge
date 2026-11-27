@@ -44,6 +44,7 @@ function value(text: string) {
 }
 
 function Detail({ label, text }: { label: string; text: string }) {
+  if (!text.trim()) return null;
   return (
     <div className="min-w-0">
       <dt className="text-sm font-medium text-text-secondary">{label}</dt>
@@ -110,14 +111,9 @@ export function DiagnosisCard({
     : item.statusText.trim();
   const originalStatus = item.status && item.statusText.trim() && item.status !== "other" ? item.statusText.trim() : "";
   const originalWording = item.original?.description;
-  const missing = [
-    !item.dateDiagnosed.trim() && "Date",
-    !item.severity.trim() && "severity",
-    !item.icdCode.trim() && "ICD code",
-  ].filter((field): field is string => Boolean(field));
   return (
     <li id={item.id} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
-      <div className="flex min-w-0 items-start gap-1">
+      <div className="flex min-w-0 items-center gap-2">
         <div className="min-w-0 flex-1">
           <p className="break-words text-base font-semibold leading-snug text-text-primary">{value(item.name)}</p>
           <div className="mt-1 flex flex-wrap items-center gap-2">
@@ -127,17 +123,19 @@ export function DiagnosisCard({
             {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <span className="text-sm text-text-secondary">Edited</span>}
           </div>
           <p className="mt-1 break-words text-sm text-text-secondary">{sourceLabel(item.source, item.origin, documents)}</p>
+          {originalWording && originalWording !== item.name && (
+            <p className="mt-2 break-words text-sm text-text-secondary">Original wording: {originalWording}</p>
+          )}
         </div>
-        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onEdit} aria-label={`Edit diagnosis ${value(item.name)}`}>
-          <Pencil aria-hidden="true" className="size-5" />
-        </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onExpand} aria-expanded={expanded} aria-controls={`${item.id}-details`} aria-label={`${expanded ? "Collapse" : "Expand"} diagnosis ${value(item.name)}`}>
-          <ChevronDown aria-hidden="true" className={`size-5 ${expanded ? "rotate-180" : ""}`} />
-        </Button>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button type="button" variant="ghost" size="icon" className="inline-flex size-11 items-center justify-center text-primary" onClick={onEdit} aria-label={`Edit diagnosis ${value(item.name)}`}>
+            <Pencil aria-hidden="true" className="size-5" />
+          </Button>
+          <Button type="button" variant="ghost" size="icon" className="inline-flex size-11 items-center justify-center text-primary" onClick={onExpand} aria-expanded={expanded} aria-controls={`${item.id}-details`} aria-label={`${expanded ? "Collapse" : "Expand"} diagnosis ${value(item.name)}`}>
+            <ChevronDown aria-hidden="true" className={`size-5 ${expanded ? "rotate-180" : ""}`} />
+          </Button>
+        </div>
       </div>
-      {originalWording && originalWording !== item.name && (
-        <p className="mt-2 break-words text-sm text-text-secondary">Original wording: {originalWording}</p>
-      )}
       <div id={`${item.id}-details`} hidden={!expanded} className="mt-4 border-t border-border pt-4">
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Detail label="Diagnosis status" text={status} />
@@ -146,7 +144,6 @@ export function DiagnosisCard({
           <Detail label="Severity" text={item.severity} />
           <Detail label="ICD code" text={item.icdCode} />
         </dl>
-        {missing.length > 0 && <p className="mt-3 text-sm text-text-secondary">{missing.join(", ")} not identified.</p>}
         {originalWording && <p className="mt-3 break-words text-sm text-text-secondary">Full extracted wording: {originalWording}</p>}
         <Source source={item.source} origin={item.origin} documents={documents} onView={onViewSource} />
         <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-lg whitespace-normal text-primary" onClick={onToggle} aria-label={`${item.included ? "Exclude" : "Undo exclusion of"} diagnosis ${value(item.name)}`}>
@@ -174,7 +171,7 @@ export function MedicationCard({
   const originalStatus = item.status && item.statusText.trim() && item.status !== "other" ? item.statusText.trim() : "";
   return (
     <li id={item.id} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
-      <div className="flex min-w-0 items-start gap-1">
+      <div className="flex min-w-0 items-center gap-2">
         <div className="min-w-0 flex-1">
           <p className="break-words text-base font-semibold leading-snug text-text-primary">{value(item.ingredient || item.product || item.sourceWording)}</p>
           {item.product && item.ingredient && <p className="mt-1 break-words text-sm text-text-secondary">{item.product}</p>}
@@ -185,25 +182,27 @@ export function MedicationCard({
             {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <span className="text-sm text-text-secondary">Edited</span>}
           </div>
           <p className="mt-1 break-words text-sm text-text-secondary">{sourceLabel(item.source, item.origin, documents)}</p>
+          <div className="mt-2 space-y-1 text-sm leading-relaxed text-text-primary">
+            {item.ingredient && item.product && <p className="break-words">Active ingredient: {item.ingredient}</p>}
+            {item.dose && <p className="break-words">Dose: {item.dose}</p>}
+            {item.frequency && <p className="whitespace-pre-wrap break-words">Frequency: {item.frequency}</p>}
+            {item.specialInstructions && <p className="whitespace-pre-wrap break-words">Instructions: {item.specialInstructions}</p>}
+          </div>
+          {item.sourceWording && (
+            <p className="mt-2 whitespace-pre-wrap break-words text-sm leading-relaxed text-text-secondary">
+              Source wording: {item.sourceWording}
+            </p>
+          )}
         </div>
-        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onEdit} aria-label={`Edit medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
-          <Pencil aria-hidden="true" className="size-5" />
-        </Button>
-        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onExpand} aria-expanded={expanded} aria-controls={`${item.id}-details`} aria-label={`${expanded ? "Collapse" : "Expand"} medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
-          <ChevronDown aria-hidden="true" className={`size-5 ${expanded ? "rotate-180" : ""}`} />
-        </Button>
-      </div>
-      <div className="mt-2 space-y-1 text-sm leading-relaxed text-text-primary">
-        {item.ingredient && item.product && <p className="break-words">Active ingredient: {item.ingredient}</p>}
-        {item.dose && <p className="break-words">Dose: {item.dose}</p>}
-        {item.frequency && <p className="whitespace-pre-wrap break-words">Frequency: {item.frequency}</p>}
-        {item.specialInstructions && <p className="whitespace-pre-wrap break-words">Instructions: {item.specialInstructions}</p>}
-      </div>
-      {item.sourceWording && (
-        <div className="mt-2 text-sm leading-relaxed text-text-secondary">
-          <p className="whitespace-pre-wrap break-words">Source wording: {item.sourceWording}</p>
+        <div className="flex shrink-0 items-center gap-1">
+          <Button type="button" variant="ghost" size="icon" className="inline-flex size-11 items-center justify-center text-primary" onClick={onEdit} aria-label={`Edit medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
+            <Pencil aria-hidden="true" className="size-5" />
+          </Button>
+          <Button type="button" variant="ghost" size="icon" className="inline-flex size-11 items-center justify-center text-primary" onClick={onExpand} aria-expanded={expanded} aria-controls={`${item.id}-details`} aria-label={`${expanded ? "Collapse" : "Expand"} medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
+            <ChevronDown aria-hidden="true" className={`size-5 ${expanded ? "rotate-180" : ""}`} />
+          </Button>
         </div>
-      )}
+      </div>
       <div id={`${item.id}-details`} hidden={!expanded} className="mt-4 border-t border-border pt-4">
         <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Detail label="Active ingredient (Wirkstoff)" text={item.ingredient} />

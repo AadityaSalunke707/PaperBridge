@@ -4,8 +4,10 @@ import { useMemo, useRef, useState } from "react";
 
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   CircleExclamationPoint,
+  Eye,
   FileText,
   Info,
   TriangleExclamationPoint,
@@ -23,6 +25,7 @@ import {
   DialogContent,
   DialogHeader,
   DialogTitle,
+  DialogTrigger,
 } from "@/components/ui/dialog";
 import {
   DiagnosisCard,
@@ -39,6 +42,7 @@ import {
   type ExtractionWarning,
 } from "@/lib/extraction-results";
 import type { ExtractionResponse } from "@/lib/extraction-adapter";
+import type { PatientIdentityComparison } from "@/lib/patient-identity";
 import {
   newDiagnosis,
   newMedication,
@@ -74,6 +78,7 @@ export function ExtractionResults({
 }) {
   const [previewDoc, setPreviewDoc] = useState<DocumentSummary | null>(null);
   const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+  const [filterOpen, setFilterOpen] = useState(false);
   const [expandedItems, setExpandedItems] = useState<Set<string>>(() => new Set());
   const [editing, setEditing] = useState<
     | { kind: "diagnosis"; item: DiagnosisDraft; isNew: boolean }
@@ -85,6 +90,7 @@ export function ExtractionResults({
   const reviewScroll = useRef(0);
   const diagnosisSectionRef = useRef<HTMLDetailsElement>(null);
   const medicationSectionRef = useRef<HTMLDetailsElement>(null);
+  const documentSectionRef = useRef<HTMLDetailsElement>(null);
   const returnToReview = (section?: string) => {
     setScreen("review");
     requestAnimationFrame(() => {
@@ -258,29 +264,43 @@ export function ExtractionResults({
       <ResultsHeader count={count} onBack={onBackToDocuments} />
 
       {count > 1 && (
-        <div className="mt-5 rounded-2xl border border-border bg-surface p-4">
-          <label htmlFor="results-document-filter" className="block text-sm font-semibold text-text-primary">
-            Review by document
-          </label>
-          <select
-            id="results-document-filter"
-            className="mt-2 min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-base text-text-primary"
-            value={activeDocumentId ?? ""}
-            onChange={(event) => setSelectedDocumentId(event.target.value || null)}
-          >
-            <option value="">All documents ({count})</option>
-            {view.documents.map((doc, index) => (
-              <option key={doc.id} value={doc.id}>
-                {`Document ${index + 1}: ${doc.name} (${documentStatusLabel(doc.status)})`}
-              </option>
-            ))}
-          </select>
-          <p className="mt-2 text-sm text-text-secondary">
-            {activeDocumentId
-              ? "Showing items and warnings from this document. New manual entries are associated with this document."
-              : "Showing items and warnings from all documents, including manual entries."}
-          </p>
-        </div>
+        <Dialog open={filterOpen} onOpenChange={setFilterOpen}>
+          <DialogTrigger render={<Button type="button" variant="outline" className="mt-5 h-auto min-h-12 w-full justify-between gap-3 rounded-xl bg-surface px-4 py-3 text-left whitespace-normal" />}>
+            <span className="min-w-0 flex-1">
+              <span className="block text-sm font-semibold text-text-primary">Review by document</span>
+              <span className="mt-0.5 block break-words text-sm text-text-secondary">
+                {activeDocumentId
+                  ? view.documents.find((doc) => doc.id === activeDocumentId)?.name
+                  : `All documents (${count})`}
+              </span>
+            </span>
+            <ChevronDown aria-hidden="true" className="size-5 shrink-0 text-primary" />
+          </DialogTrigger>
+          <DialogContent className="fixed top-auto bottom-0 left-0 max-h-[85dvh] w-full max-w-none translate-x-0 translate-y-0 overflow-y-auto rounded-t-2xl rounded-b-none pb-[max(1rem,env(safe-area-inset-bottom))] sm:top-1/2 sm:bottom-auto sm:left-1/2 sm:max-w-md sm:-translate-x-1/2 sm:-translate-y-1/2 sm:rounded-2xl">
+            <DialogHeader>
+              <DialogTitle className="pr-11 text-lg">Review by document</DialogTitle>
+            </DialogHeader>
+            <div className="flex flex-col gap-2" aria-label="Choose documents to review">
+              <Button type="button" variant="outline" aria-pressed={activeDocumentId === null}
+                className="min-h-12 w-full justify-between gap-3 rounded-xl text-left whitespace-normal"
+                onClick={() => { setSelectedDocumentId(null); setFilterOpen(false); }}>
+                <span className="min-w-0 break-words">All documents ({count})</span>
+                {activeDocumentId === null && <Check aria-hidden="true" className="size-5 shrink-0 text-primary" />}
+              </Button>
+              {view.documents.map((doc, index) => (
+                <Button key={doc.id} type="button" variant="outline" aria-pressed={activeDocumentId === doc.id}
+                  className="h-auto min-h-12 w-full justify-between gap-3 rounded-xl py-3 text-left whitespace-normal"
+                  onClick={() => { setSelectedDocumentId(doc.id); setFilterOpen(false); }}>
+                  <span className="min-w-0 break-words">
+                    <span className="block text-xs text-text-secondary">Document {index + 1}</span>
+                    <span className="block [overflow-wrap:anywhere]">{doc.name}</span>
+                  </span>
+                  {activeDocumentId === doc.id && <Check aria-hidden="true" className="size-5 shrink-0 text-primary" />}
+                </Button>
+              ))}
+            </div>
+          </DialogContent>
+        </Dialog>
       )}
 
       <nav aria-label="Review sections" className="mt-4 flex flex-wrap gap-2">
@@ -288,55 +308,31 @@ export function ExtractionResults({
         <a href="#medications-heading" onClick={() => { if (medicationSectionRef.current) medicationSectionRef.current.open = true; }} className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Medications ({includedMedications.length})</a>
       </nav>
 
-      {/* Patient-name comparison is not identity verification. */}
-      <section className="mt-4 rounded-xl border border-border bg-surface-subtle px-3 py-3" aria-label="Patient identity">
-        <div className="flex items-start gap-3">
-          {view.identity.status === "names-agree"
-            ? <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
-            : <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning-text" />}
-          <div className="min-w-0 flex-1">
-            <h2 className="font-semibold text-text-primary">Patient identity check</h2>
-            <p className="mt-1 text-sm leading-relaxed text-text-secondary">{view.identity.note}</p>
-            {view.identity.documents.length > 0 && (
-              <ul className="mt-3 flex flex-col gap-2">
-                {view.identity.documents.map((identityDocument, index) => (
-                  <li key={identityDocument.documentId} className="flex min-w-0 flex-wrap items-baseline justify-between gap-x-3 gap-y-1 text-sm">
-                    <span className="min-w-0 break-words font-medium text-text-primary">
-                      Document {index + 1}: {identityDocument.documentName}
-                    </span>
-                    <span className="text-text-secondary">
-                      {identityDocument.patientName
-                        ? `Name read: ${identityDocument.patientName.name}`
-                        : "Patient name not identified"}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-          </div>
-        </div>
-      </section>
+      <PatientIdentityCheck identity={view.identity} />
 
       {/* Warning summary. */}
       <WarningSummary warnings={visibleWarnings} documents={view.documents} onViewDocument={setPreviewDoc} />
 
       {/* Document list. */}
       <section className="mt-6" aria-labelledby="documents-heading">
-        <h2 id="documents-heading" className="text-lg font-semibold text-text-primary">
-          Documents
-        </h2>
-        <ul className="mt-3 flex flex-col gap-2">
-          {view.documents.filter((doc) => activeDocumentId === null || doc.id === activeDocumentId).map((doc) => (
-            <DocumentRow
-              key={doc.id}
-              doc={doc}
-              diagnosisCount={diagnoses.filter((item) => item.source.documentId === doc.id).length}
-              medicationCount={medications.filter((item) => item.source.documentId === doc.id).length}
-              warningCount={view.warnings.filter((warning) => warning.sourceDocumentId === doc.id).length}
-              onView={() => setPreviewDoc(doc)}
-            />
-          ))}
-        </ul>
+        <details ref={documentSectionRef} className="group">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+            <h2 id="documents-heading" className="min-w-0 flex-1 scroll-mt-6 text-lg font-semibold text-text-primary">Documents ({count})</h2>
+            <ChevronDown aria-hidden="true" className="size-5 shrink-0 text-primary group-open:rotate-180" />
+          </summary>
+          <ul className="mt-3 flex flex-col gap-2">
+            {view.documents.filter((doc) => activeDocumentId === null || doc.id === activeDocumentId).map((doc) => (
+              <DocumentRow
+                key={doc.id}
+                doc={doc}
+                diagnosisCount={diagnoses.filter((item) => item.source.documentId === doc.id).length}
+                medicationCount={medications.filter((item) => item.source.documentId === doc.id).length}
+                warningCount={view.warnings.filter((warning) => warning.sourceDocumentId === doc.id).length}
+                onView={() => setPreviewDoc(doc)}
+              />
+            ))}
+          </ul>
+        </details>
       </section>
 
       {/* Diagnoses. */}
@@ -454,15 +450,12 @@ function ResultsHeader({ count, onBack }: { count: number; onBack: () => void })
         <PaperBridgeLogo />
         <span className="text-[21px] font-semibold tracking-tight text-text-primary">PaperBridge</span>
       </div>
-      <div className="mt-4 flex items-start justify-between gap-3">
-        <h1 className="text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary">
-          Review extracted information
-        </h1>
-        {/* Draft — extraction success ≠ clinical correctness. */}
-        <span className="mt-1 shrink-0 rounded-full bg-surface-subtle px-3 py-1 text-xs font-semibold text-text-secondary">
-          Draft
-        </span>
-      </div>
+      <span className="mt-4 inline-flex w-fit rounded-full bg-warning-background px-3 py-1 text-xs font-semibold text-warning-text">
+        Draft · Not approved
+      </span>
+      <h1 className="mt-3 text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary">
+        Review extracted information
+      </h1>
       <p className="mt-2 text-base leading-relaxed text-text-secondary">
         Check the information against the original documents.
       </p>
@@ -470,6 +463,46 @@ function ResultsHeader({ count, onBack }: { count: number; onBack: () => void })
         {count} {count === 1 ? "document" : "documents"}
       </p>
     </header>
+  );
+}
+
+function PatientIdentityCheck({ identity }: { identity: PatientIdentityComparison }) {
+  const mismatch = identity.status === "possible-mismatch";
+  const matching = identity.status === "names-agree";
+  const tone = mismatch
+    ? "border-danger-text/25 bg-danger-background text-danger-text"
+    : matching
+      ? "border-primary/20 bg-primary-soft text-primary"
+      : "border-warning-border bg-warning-background text-warning-text";
+  return (
+    <section className={`mt-4 rounded-xl border px-3 py-3 ${tone}`} aria-labelledby="identity-heading">
+      <div className="flex items-center gap-2">
+        {matching
+          ? <Info aria-hidden="true" className="size-5 shrink-0" />
+          : <TriangleExclamationPoint aria-hidden="true" className="size-5 shrink-0" />}
+        <h2 id="identity-heading" className="font-semibold">Patient identity check</h2>
+      </div>
+      <p className="mt-2 text-sm leading-relaxed">{identity.note}</p>
+      {identity.documents.length > 0 && (
+        <details className="mt-3 border-t border-current/20 pt-2">
+          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2">
+            Names by document ({identity.documents.length})
+          </summary>
+          <ul className="mt-2 flex flex-col gap-3 pb-1">
+            {identity.documents.map((doc, index) => (
+              <li key={doc.documentId} className="min-w-0 text-sm">
+                <span className="block break-words font-medium [overflow-wrap:anywhere]">Document {index + 1}: {doc.documentName}</span>
+                <span className={`mt-1 block break-words ${doc.patientName
+                  ? mismatch ? "text-danger-text" : "text-primary"
+                  : "text-warning-text"}`}>
+                  {doc.patientName ? `Name read: ${doc.patientName.name} · Page ${doc.patientName.page}` : "Patient name not identified"}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </details>
+      )}
+    </section>
   );
 }
 
@@ -548,29 +581,25 @@ function DocumentRow({ doc, diagnosisCount, medicationCount, warningCount, onVie
   onView: () => void;
 }) {
   return (
-    <li id={`doc-${doc.id}`} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-3">
-      <div className="flex min-w-0 items-start gap-3">
+    <li id={`doc-${doc.id}`} className="flex min-w-0 scroll-mt-4 items-center gap-3 rounded-2xl border border-border bg-surface p-3">
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
         <FileText aria-hidden="true" className="size-5" />
       </span>
-      <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="line-clamp-2 [overflow-wrap:anywhere] text-base font-medium leading-snug text-text-primary" title={doc.name}>{doc.name}</span>
-        <span className="text-sm text-text-secondary">{documentStatusLabel(doc.status)}</span>
+      <div className="min-w-0 flex-1">
+        <span className="block break-words text-sm font-medium leading-snug text-text-primary [overflow-wrap:anywhere]" title={doc.name}>{doc.name}</span>
+        <span className="mt-1 block text-xs text-text-secondary">{documentStatusLabel(doc.status)}</span>
         {typeof doc.pageCount === "number" ? (
-          <span className="text-xs text-text-secondary">
+          <span className="block text-xs text-text-secondary">
             {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
           </span>
         ) : null}
-        <span className="text-xs text-text-secondary">
+        <span className="block break-words text-xs text-text-secondary">
           {diagnosisCount} diagnoses · {medicationCount} medications
           {warningCount > 0 ? ` · ${warningCount} ${warningCount === 1 ? "check" : "checks"}` : ""}
         </span>
-        {/* Document date only if extracted; backend provides none. */}
-        <span className="text-xs text-text-secondary">Document date not identified.</span>
-      </span>
       </div>
-      <Button type="button" variant="outline" onClick={onView} aria-label={`Preview ${doc.name}`} className="mt-3 min-h-11 rounded-xl text-primary">
-        Preview
+      <Button type="button" variant="ghost" size="icon" onClick={onView} aria-label={`Preview ${doc.name}`} className="inline-flex size-11 shrink-0 items-center justify-center rounded-xl text-primary">
+        <Eye aria-hidden="true" className="size-5" />
       </Button>
     </li>
   );

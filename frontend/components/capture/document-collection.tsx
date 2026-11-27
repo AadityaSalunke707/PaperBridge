@@ -1,6 +1,6 @@
 "use client";
 
-import { useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import type { ChangeEvent } from "react";
 
 import {
@@ -9,6 +9,7 @@ import {
   Eye,
   FileText,
   Trash,
+  Undo2,
   Upload,
 } from "lucide-react";
 import { useRouter } from "next/navigation";
@@ -33,16 +34,21 @@ import {
 import type { DocumentSource, SelectedDocument } from "@/types/documents";
 
 const SOURCE_LABEL: Record<DocumentSource, string> = {
-  camera: "Camera",
-  import: "Imported",
+  // Can't establish actual camera capture vs file choice; say "Scan".
+  camera: "Added via Scan",
+  import: "Added via Import",
 };
 
+/** Brief undo window (ms). File + object URL retained until it expires. */
+const UNDO_MS = 6000;
+
 /**
- * Mobile document-collection view ("Your documents"). Selected files
- * for one patient; append via scan/import; image preview in a dialog;
- * PDF "Open PDF"; remove; back preserves selection; "Extract
- * information" is disabled (not connected). No OCR, no fake data, no
- * page counts, no invented dates/patient names. In-memory only.
+ * Mobile document-collection view. Distinct empty vs populated states;
+ * append-only scan/import; two-line names + full name in preview;
+ * consistent labelled Preview for images and PDFs; 44–48px targets;
+ * removable with brief Undo (URL retained until Undo expires); no
+ * invented dates/patient names/page counts; in-memory only. Backend
+ * and extraction behaviour unchanged.
  */
 export function DocumentCollection() {
   const router = useRouter();
@@ -55,11 +61,17 @@ export function DocumentCollection() {
     rejectedFileNames,
     addFiles,
     removeDocument,
+    restoreDocument,
+    revokeDocument,
     clearRejectedFiles,
   } = usePatientSession();
 
-  const previewDoc =
-    documents.find((doc) => doc.id === previewId) ?? null;
+  const previewDoc = documents.find((doc) => doc.id === previewId) ?? null;
+
+  // Undo state (removal recoverable; retain file + URL until it expires).
+  const [undoDoc, setUndoDoc] = useState<SelectedDocument | null>(null);
+  const undoDocRef = useRef<SelectedDocument | null>(null);
+  const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const openScanPicker = () => scanInputRef.current?.click();
   const openImportPicker = () => importInputRef.current?.click();
@@ -68,25 +80,69 @@ export function DocumentCollection() {
     event: ChangeEvent<HTMLInputElement>,
     source: DocumentSource,
   ) => {
+    // Cancelling the picker leaves files unchanged; previews unaffected.
     const files = event.target.files ? Array.from(event.target.files) : null;
     addFiles(files, source); // appends; never replaces
     event.target.value = "";
   };
 
+  const clearUndoTimer = useCallback(() => {
+    if (undoTimerRef.current) {
+      clearTimeout(undoTimerRef.current);
+      undoTimerRef.current = null;
+    }
+  }, []);
+
+  const removeWithUndo = (id: string) => {
+    const removed = removeDocument(id);
+    if (!removed) return;
+
+    // Close preview if it was showing the removed doc; keep selection.
+    setPreviewId((current) => (current === id ? null : current));
+
+    // Expire any previous undo (revoke its retained URL).
+    clearUndoTimer();
+    if (undoDocRef.current) revokeDocument(undoDocRef.current);
+
+    undoDocRef.current = removed; // retain file + object URL for Undo
+    setUndoDoc(removed);
+    undoTimerRef.current = setTimeout(() => {
+      revokeDocument(undoDocRef.current); // revoke after Undo expires
+      undoDocRef.current = null;
+      undoTimerRef.current = null;
+      setUndoDoc(null);
+    }, UNDO_MS);
+  };
+
+  const undoRemove = () => {
+    clearUndoTimer();
+    const doc = undoDocRef.current;
+    if (doc) restoreDocument(doc); // object URL still valid
+    undoDocRef.current = null;
+    setUndoDoc(null);
+  };
+
+  // Clean up timer + retained URL on unmount.
+  useEffect(() => {
+    return () => {
+      clearUndoTimer();
+      if (undoDocRef.current) revokeDocument(undoDocRef.current);
+      undoDocRef.current = null;
+    };
+  }, [clearUndoTimer, revokeDocument]);
+
   const count = documents.length;
 
-  // Start extraction through the session; prevent duplicate submissions.
+  // Start extraction (unchanged); prevent duplicate submissions.
   const extractingRef = useRef(false);
   const startExtraction = () => {
     if (count === 0 || extractingRef.current) return;
     extractingRef.current = true;
     router.push("/extracting"); // documents preserved in shared session
-    // allow again if navigating back; reset on unmount not needed
   };
 
   return (
     <MobilePageShell>
-      {/* Header: back + branding. */}
       <header className="flex items-center gap-3">
         <Button
           type="button"
@@ -104,20 +160,19 @@ export function DocumentCollection() {
         </span>
       </header>
 
-      <section className="mt-6" aria-labelledby="documents-heading">
-        <h1
-          id="documents-heading"
-          className="text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary"
-        >
-          Your documents
-        </h1>
-        <p className="mt-2 text-base leading-relaxed text-text-secondary">
-          Check your documents before extraction.
-        </p>
-        <p className="mt-2 text-sm text-text-secondary" aria-live="polite">
-          {count} {count === 1 ? "document" : "documents"} selected
-        </p>
-      </section>
+      {count === 0 ? (
+        <EmptyState onScan={openScanPicker} onImport={openImportPicker} />
+      ) : (
+        <PopulatedState
+          count={count}
+          documents={documents}
+          onPreview={(id) => setPreviewId(id)}
+          onRemove={removeWithUndo}
+          onScanAnother={openScanPicker}
+          onImportMore={openImportPicker}
+          onExtract={startExtraction}
+        />
+      )}
 
       <InvalidFilesAlert
         fileNames={rejectedFileNames}
@@ -125,46 +180,30 @@ export function DocumentCollection() {
         className="mt-4"
       />
 
-      {count === 0 ? (
-        <p className="mt-6 text-base leading-relaxed text-text-secondary">
-          No documents yet. Scan or import a document to get started.
-        </p>
-      ) : (
-        <ul className="mt-6 flex flex-col gap-3">
-          {documents.map((doc) => (
-            <DocumentCard
-              key={doc.id}
-              doc={doc}
-              onPreview={() => setPreviewId(doc.id)}
-              onRemove={() => removeDocument(doc.id)}
-            />
-          ))}
-        </ul>
+      {/* Brief Undo for removal. */}
+      {undoDoc && (
+        <div
+          role="status"
+          aria-live="polite"
+          className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle px-4 py-3"
+        >
+          <p className="min-w-0 flex-1 truncate text-sm text-text-primary">
+            Removed <span className="font-medium">{undoDoc.name}</span>
+          </p>
+          <Button
+            type="button"
+            variant="outline"
+            onClick={undoRemove}
+            aria-label={`Undo remove ${undoDoc.name}`}
+            className="min-h-12 shrink-0 rounded-xl"
+          >
+            <Undo2 aria-hidden="true" className="size-4" />
+            Undo
+          </Button>
+        </div>
       )}
 
-      {/* Collection actions — append to current collection. */}
-      <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
-        <Button
-          type="button"
-          variant="outline"
-          onClick={openScanPicker}
-          className="min-h-12 rounded-xl"
-        >
-          <Camera aria-hidden="true" className="size-4" />
-          Scan another document
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          onClick={openImportPicker}
-          className="min-h-12 rounded-xl"
-        >
-          <Upload aria-hidden="true" className="size-4" />
-          Import more documents
-        </Button>
-      </div>
-
-      {/* Hidden browser-native inputs; append to current collection. */}
+      {/* Hidden browser-native inputs; append; cancel = no-op. */}
       <input
         ref={scanInputRef}
         type="file"
@@ -186,20 +225,7 @@ export function DocumentCollection() {
         onChange={(event) => handleAdd(event, "import")}
       />
 
-      {/* Main bottom action — starts extraction; needs ≥1 document. */}
-      <div className="sticky bottom-0 mt-auto bg-background pt-4 pb-[env(safe-area-inset-bottom)]">
-        <Button
-          type="button"
-          disabled={count === 0}
-          aria-disabled={count === 0}
-          onClick={startExtraction}
-          className="min-h-12 w-full rounded-xl"
-        >
-          Extract information
-        </Button>
-      </div>
-
-      {/* Image preview dialog — closing keeps the selection. */}
+      {/* Preview dialog — closing keeps the selection. */}
       <Dialog
         open={previewDoc !== null}
         onOpenChange={(open) => {
@@ -212,18 +238,130 @@ export function DocumentCollection() {
               {previewDoc?.name ?? ""}
             </DialogTitle>
           </DialogHeader>
-          {previewDoc?.previewUrl && (
-            // Temporary object URL; not a remote/optimised image. alt provided.
-            // eslint-disable-next-line @next/next/no-img-element
-            <img
-              src={previewDoc.previewUrl}
-              alt={`Preview of ${previewDoc.name}`}
-              className="max-h-[70dvh] w-full rounded-xl object-contain"
-            />
-          )}
+          {previewDoc && <PreviewBody doc={previewDoc} />}
         </DialogContent>
       </Dialog>
     </MobilePageShell>
+  );
+}
+
+function EmptyState({
+  onScan,
+  onImport,
+}: {
+  onScan: () => void;
+  onImport: () => void;
+}) {
+  return (
+    <section className="mt-6" aria-labelledby="documents-heading">
+      <h1
+        id="documents-heading"
+        className="text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary"
+      >
+        Add your first document
+      </h1>
+      <p className="mt-2 text-base leading-relaxed text-text-secondary">
+        Scan or import letters for one patient.
+      </p>
+      <div className="mt-6 flex flex-col gap-3">
+        <Button
+          type="button"
+          onClick={onScan}
+          className="min-h-12 w-full rounded-xl"
+        >
+          <Camera aria-hidden="true" className="size-4" />
+          Scan a document
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onImport}
+          className="min-h-12 w-full rounded-xl"
+        >
+          <Upload aria-hidden="true" className="size-4" />
+          Import documents
+        </Button>
+      </div>
+    </section>
+  );
+}
+
+function PopulatedState({
+  count,
+  documents,
+  onPreview,
+  onRemove,
+  onScanAnother,
+  onImportMore,
+  onExtract,
+}: {
+  count: number;
+  documents: SelectedDocument[];
+  onPreview: (id: string) => void;
+  onRemove: (id: string) => void;
+  onScanAnother: () => void;
+  onImportMore: () => void;
+  onExtract: () => void;
+}) {
+  return (
+    <section className="mt-6" aria-labelledby="documents-heading">
+      <h1
+        id="documents-heading"
+        className="text-[28px] font-bold leading-[1.15] tracking-tight text-text-primary"
+      >
+        Your documents
+      </h1>
+      <p className="mt-2 text-base leading-relaxed text-text-secondary">
+        Check that these documents belong to one patient.
+      </p>
+      <p className="mt-2 text-sm text-text-secondary" aria-live="polite">
+        {count} {count === 1 ? "document" : "documents"}
+      </p>
+
+      <ul className="mt-4 flex flex-col gap-3">
+        {documents.map((doc) => (
+          <DocumentCard
+            key={doc.id}
+            doc={doc}
+            onPreview={() => onPreview(doc.id)}
+            onRemove={() => onRemove(doc.id)}
+          />
+        ))}
+      </ul>
+
+      {/* Secondary actions. */}
+      <div className="mt-4 grid grid-cols-1 gap-2 sm:grid-cols-2">
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onScanAnother}
+          className="min-h-12 rounded-xl"
+        >
+          <Camera aria-hidden="true" className="size-4" />
+          Scan another document
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          onClick={onImportMore}
+          className="min-h-12 rounded-xl"
+        >
+          <Upload aria-hidden="true" className="size-4" />
+          Import more documents
+        </Button>
+      </div>
+
+      {/* Primary action (bottom); unchanged extraction behaviour. */}
+      <div className="sticky bottom-0 mt-4 bg-background pt-4 pb-[env(safe-area-inset-bottom)]">
+        <Button
+          type="button"
+          onClick={onExtract}
+          className="min-h-12 w-full rounded-xl"
+        >
+          Extract information
+        </Button>
+      </div>
+    </section>
   );
 }
 
@@ -239,7 +377,7 @@ function DocumentCard({
   const image = isImageDocument(doc.mimeType, doc.name);
 
   return (
-    <li className="flex items-center gap-3 rounded-2xl border border-border bg-surface p-3 shadow-[0_4px_16px_rgba(20,36,58,0.04)]">
+    <li className="flex items-start gap-3 rounded-2xl border border-border bg-surface p-3 shadow-[0_4px_16px_rgba(20,36,58,0.04)]">
       <span className="flex size-14 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary-soft text-primary">
         {image && doc.previewUrl ? (
           // Temporary object URL; not a remote/optimised image. alt provided.
@@ -255,43 +393,34 @@ function DocumentCard({
       </span>
 
       <span className="flex min-w-0 flex-1 flex-col gap-1">
+        {/* Filename wraps to two lines; full name in title + preview. */}
         <span
-          className="truncate text-sm font-semibold text-text-primary"
+          className="line-clamp-2 break-words text-sm font-semibold text-text-primary"
           title={doc.name}
         >
           {doc.name}
         </span>
         <span className="text-xs text-text-secondary">
-          Source: {SOURCE_LABEL[doc.source]}
+          {SOURCE_LABEL[doc.source]}
         </span>
         <span className="text-xs text-text-secondary">
           {formatFileSize(doc.file.size)}
         </span>
       </span>
 
-      <span className="flex shrink-0 items-center gap-1">
-        {image ? (
-          <Button
-            type="button"
-            variant="ghost"
-            size="icon"
-            onClick={onPreview}
-            aria-label={`Preview ${doc.name}`}
-            className="size-12 rounded-xl"
-          >
-            <Eye aria-hidden="true" className="size-5" />
-          </Button>
-        ) : (
-          <a
-            href={doc.previewUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            aria-label={`Open PDF ${doc.name}`}
-            className="inline-flex min-h-12 items-center rounded-xl px-3 text-sm font-medium text-primary hover:bg-primary-soft focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-          >
-            Open PDF
-          </a>
-        )}
+      <span className="flex shrink-0 flex-col gap-1 sm:flex-row">
+        {/* Consistent labelled Preview for images AND PDFs. */}
+        <Button
+          type="button"
+          variant="outline"
+          size="icon"
+          onClick={onPreview}
+          aria-label={`Preview ${doc.name}`}
+          className="size-12 rounded-xl"
+        >
+          <Eye aria-hidden="true" className="size-5" />
+          <span className="sr-only">Preview</span>
+        </Button>
         <Button
           type="button"
           variant="ghost"
@@ -304,5 +433,40 @@ function DocumentCard({
         </Button>
       </span>
     </li>
+  );
+}
+
+function PreviewBody({ doc }: { doc: SelectedDocument }) {
+  const image = isImageDocument(doc.mimeType, doc.name);
+
+  if (image && doc.previewUrl) {
+    return (
+      // Temporary object URL; not a remote/optimised image. alt provided.
+      // eslint-disable-next-line @next/next/no-img-element
+      <img
+        src={doc.previewUrl}
+        alt={`Preview of ${doc.name}`}
+        className="max-h-[70dvh] w-full rounded-xl object-contain"
+      />
+    );
+  }
+
+  // PDF: no PDF-rendering library; consistent preview + Open PDF.
+  return (
+    <div className="flex flex-col items-center gap-3 rounded-xl bg-surface-subtle p-6 text-center">
+      <FileText aria-hidden="true" className="size-10 text-primary" />
+      <p className="break-words text-sm text-text-secondary">
+        PDF preview isn&rsquo;t shown inline.
+      </p>
+      <a
+        href={doc.previewUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        aria-label={`Open PDF ${doc.name}`}
+        className="inline-flex min-h-12 items-center rounded-xl bg-primary px-4 text-sm font-semibold text-primary-text hover:bg-primary-hover focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
+      >
+        Open PDF
+      </a>
+    </div>
   );
 }

@@ -65,13 +65,28 @@ export function useDocumentSelection() {
     [],
   );
 
-  /** Remove a document by stable id; revoke its object URL. */
-  const removeDocument = useCallback((id: string) => {
-    const removed = documentsRef.current.find((doc) => doc.id === id);
-    if (removed) revokePreviewUrl(removed);
-
+  /**
+   * Remove a document by stable id. Returns it; does NOT revoke its
+   * object URL so an "Undo" can restore it. Caller revokes afterwards
+   * (or it is revoked on clear/unmount). Returns null if not found.
+   */
+  const removeDocument = useCallback((id: string): SelectedDocument | null => {
+    const removed = documentsRef.current.find((doc) => doc.id === id) ?? null;
     setDocuments((previous) => previous.filter((doc) => doc.id !== id));
     setRejectedFileNames([]);
+    return removed;
+  }, []);
+
+  /** Re-add a previously removed document (e.g. Undo); append. */
+  const restoreDocument = useCallback((doc: SelectedDocument) => {
+    setDocuments((previous) =>
+      previous.some((d) => d.id === doc.id) ? previous : [...previous, doc],
+    );
+  }, []);
+
+  /** Revoke a single document's temporary object URL. Safe twice. */
+  const revokeDocument = useCallback((doc: SelectedDocument | null) => {
+    if (doc) revokePreviewUrl(doc);
   }, []);
 
   /** Clear the whole session; revoke every object URL. */
@@ -88,6 +103,8 @@ export function useDocumentSelection() {
     rejectedFileNames,
     addFiles,
     removeDocument,
+    restoreDocument,
+    revokeDocument,
     clearSession,
     clearRejectedFiles,
   };

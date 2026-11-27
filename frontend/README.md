@@ -54,7 +54,7 @@ types/               Shared types (DocumentSource, SelectedDocument, ...)
 ## Data & integration boundaries
 
 - Selected documents are **in memory only**: never persisted (localStorage/IndexedDB), never uploaded, never logged, never sent to analytics.
-- Temporary `URL.createObjectURL`s are revoked when a document is removed or the session is cleared; never while a preview needs them.
+- Temporary `URL.createObjectURL`s are revoked when the session is cleared/unmounts; on removal they are retained for a brief Undo then revoked; never while a preview or Undo needs them.
 - **`onFilesSelected(files, source)`** (`source`: `"camera" | "import"`) is the integration boundary; it does not upload. `MAX_FILE_SIZE_BYTES` / `MAX_DOCUMENT_COUNT` are `null` pending backend agreement. Supported types (JPEG/PNG/PDF) are configuration.
 - **HEIC/iPhone:** support flagged as a backend integration requirement; files are never silently relabelled.
 - Clinical output formatting is kept separate from presentation; no clinical claims in UI.

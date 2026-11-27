@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState, type FormEvent, type ReactNode } from "react";
-import { Pencil, X } from "lucide-react";
+import { ChevronDown, Pencil, X } from "lucide-react";
 
 import { Button } from "@/components/ui/button";
 import { Dialog, DialogClose, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
@@ -52,6 +52,18 @@ function Detail({ label, text }: { label: string; text: string }) {
   );
 }
 
+function sourceLabel(source: DiagnosisDraft["source"], origin: "manual" | "extracted", documents: DocumentSummary[]) {
+  const doc = sourceDocument(source, documents);
+  const index = doc ? documents.findIndex((entry) => entry.id === doc.id) : -1;
+  return [
+    origin === "manual"
+      ? index >= 0 ? `Manual entry · Document ${index + 1}` : "Manual entry"
+      : index >= 0 ? `Document ${index + 1}` : "Source not identified",
+    source.documentDate,
+    source.page ? `Page ${source.page}` : undefined,
+  ].filter(Boolean).join(" · ");
+}
+
 function Source({
   source,
   origin,
@@ -64,17 +76,14 @@ function Source({
   onView: (doc: DocumentSummary) => void;
 }) {
   const doc = sourceDocument(source, documents);
-  const index = doc ? documents.findIndex((entry) => entry.id === doc.id) : -1;
   return (
-    <div className="mt-3 border-t border-border pt-3">
+    <div className="mt-4 border-t border-border pt-3">
       <p className="break-words text-sm leading-relaxed text-text-secondary" title={source.documentName}>
-        {index >= 0 ? `Document ${index + 1}` : origin === "manual" ? "Manual entry" : "Source not identified"}
-        {source.documentDate ? ` · ${source.documentDate}` : ""}
-        {source.page ? ` · Page ${source.page}` : ""}
+        {sourceLabel(source, origin, documents)}
       </p>
       {doc && (
-        <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg text-primary" onClick={() => onView(doc)} aria-label={`View source ${doc.name}`}>
-          View source
+        <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg text-primary" onClick={() => onView(doc)} aria-label={`View original ${doc.name}`}>
+          View original
         </Button>
       )}
     </div>
@@ -82,21 +91,25 @@ function Source({
 }
 
 function StatusBadge({ label }: { label: string }) {
-  return <span className="inline-flex max-w-full rounded-full bg-surface-subtle px-2.5 py-1 text-xs font-medium text-text-secondary break-words">{label}</span>;
+  return <span className="inline-flex max-w-full rounded-full border border-border px-2 py-0.5 text-sm font-medium text-text-secondary break-words">{label}</span>;
 }
 
 export function DiagnosisCard({
-  item, documents, onViewSource, onEdit, onToggle,
+  item, documents, expanded, onExpand, onViewSource, onEdit, onToggle,
 }: {
   item: DiagnosisDraft;
   documents: DocumentSummary[];
+  expanded: boolean;
+  onExpand: () => void;
   onViewSource: (doc: DocumentSummary) => void;
   onEdit: () => void;
   onToggle: () => void;
 }) {
   const status = item.status
     ? item.status === "other" ? item.statusText.trim() || "Other" : diagnosisStatuses[item.status]
-    : item.statusText;
+    : item.statusText.trim();
+  const originalStatus = item.status && item.statusText.trim() && item.status !== "other" ? item.statusText.trim() : "";
+  const originalWording = item.original?.description;
   const missing = [
     !item.dateDiagnosed.trim() && "Date",
     !item.severity.trim() && "severity",
@@ -104,40 +117,40 @@ export function DiagnosisCard({
   ].filter((field): field is string => Boolean(field));
   return (
     <li id={item.id} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
-      <p className="break-words text-base font-semibold text-text-primary">{value(item.name)}</p>
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {status && <StatusBadge label={status} />}
-        {item.origin === "manual" && <StatusBadge label="Manual entry" />}
-        {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <StatusBadge label="Edited" />}
-        {!item.included && <StatusBadge label="Excluded" />}
+      <div className="flex min-w-0 items-start gap-1">
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-base font-semibold leading-snug text-text-primary">{value(item.name)}</p>
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            {status && <StatusBadge label={status} />}
+            {originalStatus && <span className="break-words text-sm text-text-secondary">Original status: {originalStatus}</span>}
+            {!item.included && <StatusBadge label="Excluded" />}
+            {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <span className="text-sm text-text-secondary">Edited</span>}
+          </div>
+          <p className="mt-1 break-words text-sm text-text-secondary">{sourceLabel(item.source, item.origin, documents)}</p>
+        </div>
+        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onEdit} aria-label={`Edit diagnosis ${value(item.name)}`}>
+          <Pencil aria-hidden="true" className="size-5" />
+        </Button>
+        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onExpand} aria-expanded={expanded} aria-controls={`${item.id}-details`} aria-label={`${expanded ? "Collapse" : "Expand"} diagnosis ${value(item.name)}`}>
+          <ChevronDown aria-hidden="true" className={`size-5 ${expanded ? "rotate-180" : ""}`} />
+        </Button>
       </div>
-      {item.dateDiagnosed && <p className="mt-2 text-sm text-text-secondary">Date diagnosed: <span className="text-text-primary">{item.dateDiagnosed}</span></p>}
-      {missing.length > 0 && (
-        <p className="mt-2 text-sm leading-relaxed text-text-secondary">
-          {missing.join(", ")} not identified.
-        </p>
+      {originalWording && originalWording !== item.name && (
+        <p className="mt-2 break-words text-sm text-text-secondary">Original wording: {originalWording}</p>
       )}
-      {item.original && item.manualFields.includes("name") && (
-        <p className="mt-3 break-words rounded-xl bg-surface-subtle p-3 text-sm text-text-secondary">
-          Original extracted diagnosis: {item.original.description}
-        </p>
-      )}
-      <Source source={item.source} origin={item.origin} documents={documents} onView={onViewSource} />
-      <details className="mt-3 rounded-lg bg-surface-subtle px-3 py-2">
-        <summary className="min-h-8 cursor-pointer py-1 text-sm font-medium text-primary">More details</summary>
-        <dl className="mt-2 grid grid-cols-1 gap-3 border-t border-border pt-3 sm:grid-cols-2">
+      <div id={`${item.id}-details`} hidden={!expanded} className="mt-4 border-t border-border pt-4">
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
           <Detail label="Diagnosis status" text={status} />
+          {originalStatus && <Detail label="Original status wording" text={originalStatus} />}
           <Detail label="Date diagnosed" text={item.dateDiagnosed} />
           <Detail label="Severity" text={item.severity} />
           <Detail label="ICD code" text={item.icdCode} />
         </dl>
-      </details>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" variant="outline" className="min-h-11 rounded-lg text-primary" onClick={onEdit} aria-label={`Edit diagnosis ${value(item.name)}`}>
-          <Pencil aria-hidden="true" className="size-4" /> Edit
-        </Button>
-        <Button type="button" variant="ghost" className="min-h-11 rounded-lg text-primary" onClick={onToggle} aria-label={`${item.included ? "Exclude" : "Restore"} diagnosis ${value(item.name)}`}>
-          {item.included ? "Exclude" : "Restore"}
+        {missing.length > 0 && <p className="mt-3 text-sm text-text-secondary">{missing.join(", ")} not identified.</p>}
+        {originalWording && <p className="mt-3 break-words text-sm text-text-secondary">Full extracted wording: {originalWording}</p>}
+        <Source source={item.source} origin={item.origin} documents={documents} onView={onViewSource} />
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-lg whitespace-normal text-primary" onClick={onToggle} aria-label={`${item.included ? "Exclude" : "Undo exclusion of"} diagnosis ${value(item.name)}`}>
+          {item.included ? "Exclude from output" : "Undo exclusion"}
         </Button>
       </div>
     </li>
@@ -145,56 +158,75 @@ export function DiagnosisCard({
 }
 
 export function MedicationCard({
-  item, documents, onViewSource, onEdit, onToggle,
+  item, documents, expanded, onExpand, onViewSource, onEdit, onToggle,
 }: {
   item: MedicationDraft;
   documents: DocumentSummary[];
+  expanded: boolean;
+  onExpand: () => void;
   onViewSource: (doc: DocumentSummary) => void;
   onEdit: () => void;
   onToggle: () => void;
 }) {
   const status = item.status
     ? item.status === "other" ? item.statusText.trim() || "Other" : medicationStatuses[item.status]
-    : item.statusText;
+    : item.statusText.trim();
+  const originalStatus = item.status && item.statusText.trim() && item.status !== "other" ? item.statusText.trim() : "";
   return (
     <li id={item.id} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-4">
-      <p className="break-words text-base font-semibold text-text-primary">{value(item.ingredient || item.product)}</p>
-      {item.product && item.ingredient && <p className="mt-1 break-words text-sm text-text-secondary">{item.product}</p>}
-      <div className="mt-2 flex flex-wrap items-center gap-2">
-        {status && <StatusBadge label={status} />}
-        {item.origin === "manual" && <StatusBadge label="Manual entry" />}
-        {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <StatusBadge label="Edited" />}
-        {!item.included && <StatusBadge label="Excluded" />}
+      <div className="flex min-w-0 items-start gap-1">
+        <div className="min-w-0 flex-1">
+          <p className="break-words text-base font-semibold leading-snug text-text-primary">{value(item.ingredient || item.product || item.sourceWording)}</p>
+          {item.product && item.ingredient && <p className="mt-1 break-words text-sm text-text-secondary">{item.product}</p>}
+          <div className="mt-1 flex flex-wrap items-center gap-2">
+            {status && <StatusBadge label={status} />}
+            {originalStatus && <span className="break-words text-sm text-text-secondary">Original status: {originalStatus}</span>}
+            {!item.included && <StatusBadge label="Excluded" />}
+            {item.manualFields.some((field) => field !== "included") && item.origin === "extracted" && <span className="text-sm text-text-secondary">Edited</span>}
+          </div>
+          <p className="mt-1 break-words text-sm text-text-secondary">{sourceLabel(item.source, item.origin, documents)}</p>
+        </div>
+        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onEdit} aria-label={`Edit medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
+          <Pencil aria-hidden="true" className="size-5" />
+        </Button>
+        <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 text-primary" onClick={onExpand} aria-expanded={expanded} aria-controls={`${item.id}-details`} aria-label={`${expanded ? "Collapse" : "Expand"} medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
+          <ChevronDown aria-hidden="true" className={`size-5 ${expanded ? "rotate-180" : ""}`} />
+        </Button>
       </div>
-      <dl className="mt-4 grid grid-cols-1 gap-3 sm:grid-cols-2">
-        <Detail label="Active ingredient (Wirkstoff)" text={item.ingredient} />
-        <Detail label="Product name" text={item.product} />
-        <Detail label="Strength" text={item.strength} />
-        <Detail label="Dose per administration" text={item.dose} />
-        <Detail label="Route / how taken" text={item.route} />
-        <Detail label="Form" text={item.form} />
-        <Detail label="Frequency & timing" text={item.frequency} />
-        <Detail label="Medication status" text={status} />
-        <Detail label="Special instructions" text={item.specialInstructions} />
-      </dl>
+      <div className="mt-2 space-y-1 text-sm leading-relaxed text-text-primary">
+        {item.ingredient && item.product && <p className="break-words">Active ingredient: {item.ingredient}</p>}
+        {item.strength && <p className="break-words">Strength: {item.strength}</p>}
+        {item.dose && <p className="break-words">Dose: {item.dose}</p>}
+        {item.frequency && <p className="whitespace-pre-wrap break-words">Frequency: {item.frequency}</p>}
+        {item.specialInstructions && <p className="whitespace-pre-wrap break-words">Instructions: {item.specialInstructions}</p>}
+      </div>
       {item.sourceWording && (
-        <div className="mt-4 rounded-xl bg-surface-subtle p-3">
-          <p className="text-xs font-medium text-text-secondary">Original medication wording</p>
-          <p className="mt-1 whitespace-pre-wrap break-words text-sm leading-relaxed text-text-primary">{item.sourceWording}</p>
+        <div className="mt-2 text-sm leading-relaxed text-text-secondary">
+          <p className="whitespace-pre-wrap break-words">Source wording: {item.sourceWording}</p>
           {item.extractedMgMatch && (
-            <p className="mt-2 break-words text-xs leading-relaxed text-text-secondary">
+            <p className="mt-1 break-words text-warning-text">
               Extracted mg match: {item.extractedMgMatch}. The extraction cannot reliably tell strength from administered dose; check the source before entering either field.
             </p>
           )}
         </div>
       )}
-      <Source source={item.source} origin={item.origin} documents={documents} onView={onViewSource} />
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button type="button" variant="outline" className="min-h-11 rounded-lg text-primary" onClick={onEdit} aria-label={`Edit medication ${value(item.ingredient || item.product)}`}>
-          <Pencil aria-hidden="true" className="size-4" /> Edit
-        </Button>
-        <Button type="button" variant="ghost" className="min-h-11 rounded-lg text-primary" onClick={onToggle} aria-label={`${item.included ? "Exclude" : "Restore"} medication ${value(item.ingredient || item.product)}`}>
-          {item.included ? "Exclude" : "Restore"}
+      <div id={`${item.id}-details`} hidden={!expanded} className="mt-4 border-t border-border pt-4">
+        <dl className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+          <Detail label="Active ingredient (Wirkstoff)" text={item.ingredient} />
+          <Detail label="Product name" text={item.product} />
+          <Detail label="Strength" text={item.strength} />
+          <Detail label="Dose per administration" text={item.dose} />
+          <Detail label="Route / how taken" text={item.route} />
+          <Detail label="Form" text={item.form} />
+          <Detail label="Frequency & timing" text={item.frequency} />
+          <Detail label="Medication status" text={status} />
+          {originalStatus && <Detail label="Original status wording" text={originalStatus} />}
+          <Detail label="Special instructions" text={item.specialInstructions} />
+        </dl>
+        {item.sourceWording && <p className="mt-3 whitespace-pre-wrap break-words text-sm text-text-secondary">Full extracted wording: {item.sourceWording}</p>}
+        <Source source={item.source} origin={item.origin} documents={documents} onView={onViewSource} />
+        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-lg whitespace-normal text-primary" onClick={onToggle} aria-label={`${item.included ? "Exclude" : "Undo exclusion of"} medication ${value(item.ingredient || item.product || item.sourceWording)}`}>
+          {item.included ? "Exclude from output" : "Undo exclusion"}
         </Button>
       </div>
     </li>

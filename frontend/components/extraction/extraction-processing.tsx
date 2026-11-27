@@ -3,7 +3,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 import { useRouter } from "next/navigation";
-import { ArrowLeft, Check, Eye } from "lucide-react";
+import { ArrowLeft, Check, ChevronDown, Eye } from "lucide-react";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
@@ -260,7 +260,7 @@ function ProcessingView({ progress }: { progress: ExtractionProgress[] }) {
         Keep this page open while processing.
       </p>
       <div className="mt-5 flex gap-3 rounded-2xl border border-border bg-surface-subtle p-4">
-        <Eye aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+        <Eye aria-hidden="true" className="size-5 shrink-0 self-center text-primary" />
         <div>
           <h2 className="font-semibold text-text-primary">You stay in control</h2>
           <p className="mt-1 text-sm leading-relaxed text-text-secondary">
@@ -318,7 +318,7 @@ function ErrorView({
         {message} Your selected files are still here. Try again, or return to
         your documents.
       </p>
-      <DocumentProgressList progress={progress} />
+        <DocumentProgressList progress={progress} initiallyOpen />
       <div className="mt-4 flex flex-col gap-2 sm:flex-row">
         <Button type="button" className="min-h-12 rounded-xl" onClick={onRetry}>
           Try again
@@ -338,8 +338,10 @@ function ErrorView({
 
 function DocumentProgressList({
   progress,
+  initiallyOpen = false,
 }: {
   progress: ExtractionProgress[];
+  initiallyOpen?: boolean;
 }) {
   if (progress.length === 0) return null;
 
@@ -351,23 +353,26 @@ function DocumentProgressList({
   };
 
   return (
-    <ol
-      className="mt-4 flex flex-col gap-2"
-      aria-label="Document processing order"
-    >
-      {progress.map((document) => (
-        <li
-          key={document.documentId}
-          className="flex min-w-0 items-start justify-between gap-3 rounded-xl border border-border bg-surface p-3"
-        >
-          <span className="min-w-0 break-words text-sm text-text-primary">
-            {document.index}. {document.documentName}
-          </span>
-          <span className="shrink-0 text-xs text-text-secondary">
-            {statusLabel[document.status]}
-          </span>
-        </li>
-      ))}
-    </ol>
+    <details open={initiallyOpen} className="group mt-4 rounded-2xl border border-border bg-surface p-3">
+      <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 rounded-lg px-1 text-sm font-medium text-primary focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+        Document progress ({progress.length})
+        <ChevronDown aria-hidden="true" className="size-5 shrink-0 group-open:rotate-180" />
+      </summary>
+      <ol className="mt-2 flex flex-col gap-2 border-t border-border pt-3" aria-label="Document processing order">
+        {progress.map((document) => (
+          <li
+            key={document.documentId}
+            className="flex min-w-0 items-start justify-between gap-3 rounded-xl border border-border bg-surface p-3"
+          >
+            <span className="min-w-0 break-words text-sm text-text-primary">
+              {document.index}. {document.documentName}
+            </span>
+            <span className="shrink-0 text-xs text-text-secondary">
+              {statusLabel[document.status]}
+            </span>
+          </li>
+        ))}
+      </ol>
+    </details>
   );
 }

@@ -4,6 +4,7 @@ import { useMemo, useRef, useState } from "react";
 
 import {
   ArrowLeft,
+  ChevronDown,
   CircleExclamationPoint,
   FileText,
   Info,
@@ -16,6 +17,7 @@ import { SourcePreview } from "@/components/extraction/source-preview";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
+import { formatFinalText } from "@/lib/approval-output";
 import {
   Dialog,
   DialogContent,
@@ -31,7 +33,6 @@ import {
   medicationFields,
 } from "@/components/extraction/review-items";
 import {
-  getDocumentExtractionDetails,
   toExtractionResultsView,
   UNSUPPORTED_RESULT_MESSAGE,
   type DocumentSummary,
@@ -54,7 +55,7 @@ import type { SelectedDocument } from "@/types/documents";
  * diagnoses + medications + document/field warnings; source-linked;
  * preserves original wording/source/dates where available; honest
  * empty/partial/unreadable/unsupported states. The current edited
- * draft feeds the frontend-only final check and approval screens.
+ * draft feeds the inline final check and the approved copy screen.
  * No clinical reconciliation, invented data, or re-extraction here.
  */
 export function ExtractionResults({
@@ -72,17 +73,18 @@ export function ExtractionResults({
   onDraftChange?: (draft: ReviewDraft) => void;
 }) {
   const [previewDoc, setPreviewDoc] = useState<DocumentSummary | null>(null);
+  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(null);
+  const [expandedItems, setExpandedItems] = useState<Set<string>>(() => new Set());
   const [editing, setEditing] = useState<
     | { kind: "diagnosis"; item: DiagnosisDraft; isNew: boolean }
     | { kind: "medication"; item: MedicationDraft; isNew: boolean }
     | null
   >(null);
-  const { clinical, updateDraft, setConfirmed } = usePatientSession();
-  const [screen, setScreen] = useState<"review" | "check" | "approved" | "changes">("review");
-  const [selectedDocumentId, setSelectedDocumentId] = useState<string | null>(
-    null,
-  );
+  const { clinical, updateDraft, setConfirmed, approve } = usePatientSession();
+  const [screen, setScreen] = useState<"review" | "approved">("review");
   const reviewScroll = useRef(0);
+  const diagnosisSectionRef = useRef<HTMLDetailsElement>(null);
+  const medicationSectionRef = useRef<HTMLDetailsElement>(null);
   const returnToReview = (section?: string) => {
     setScreen("review");
     requestAnimationFrame(() => {
@@ -95,13 +97,6 @@ export function ExtractionResults({
     () => safeView(response, documents),
     [response, documents],
   );
-  const selectedDocument =
-    view?.documents.find((doc) => doc.id === selectedDocumentId) ??
-    view?.documents[0] ??
-    null;
-  const selectedDocumentIndex = selectedDocument
-    ? view?.documents.findIndex((doc) => doc.id === selectedDocument.id) ?? -1
-    : -1;
   const draft = clinical?.response === response ? clinical.draft : null;
 
   const commit = (next: ReviewDraft) => {
@@ -158,28 +153,22 @@ export function ExtractionResults({
   };
   const startNewDiagnosis = () => {
     const item = newDiagnosis(`manual-diagnosis-${crypto.randomUUID()}`);
-    if (selectedDocument) {
-      item.source = {
-        documentId: selectedDocument.id,
-        documentName: selectedDocument.name,
-      };
-    }
+    const source = view?.documents.find((doc) => doc.id === selectedDocumentId)
+      ?? (view?.documents.length === 1 ? view.documents[0] : undefined);
+    if (source) item.source = { documentId: source.id, documentName: source.name };
     setEditing({ kind: "diagnosis", item, isNew: true });
   };
   const startNewMedication = () => {
     const item = newMedication(`manual-medication-${crypto.randomUUID()}`);
-    if (selectedDocument) {
-      item.source = {
-        documentId: selectedDocument.id,
-        documentName: selectedDocument.name,
-      };
-    }
+    const source = view?.documents.find((doc) => doc.id === selectedDocumentId)
+      ?? (view?.documents.length === 1 ? view.documents[0] : undefined);
+    if (source) item.source = { documentId: source.id, documentName: source.name };
     setEditing({ kind: "medication", item, isNew: true });
   };
 
-  if (screen !== "review" && view && draft) {
+  if (screen === "approved" && view && clinical && clinical.approval?.revision === clinical.revision) {
     return <ApprovalFlow
-      screen={screen} setScreen={setScreen} draft={draft} documents={view.documents}
+      documents={view.documents}
       onReview={returnToReview} onViewSource={setPreviewDoc}
       previewDoc={previewDoc} onClosePreview={() => setPreviewDoc(null)}
     />;
@@ -222,31 +211,32 @@ export function ExtractionResults({
   }
 
   const count = view.documents.length;
-  const selectedDetails = selectedDocument
-    ? getDocumentExtractionDetails(view, selectedDocument.id)
-    : null;
-  const diagnoses = selectedDocument
-    ? (draft?.diagnoses ?? []).filter(
-        (item) =>
-          item.source.documentId === selectedDocument.id ||
-          (view.documents.length === 1 && !item.source.documentId),
-      )
-    : [];
-  const medications = selectedDocument
-    ? (draft?.medications ?? []).filter(
-        (item) =>
-          item.source.documentId === selectedDocument.id ||
-          (view.documents.length === 1 && !item.source.documentId),
-      )
-    : [];
-  const includedDiagnoses = diagnoses.filter((item) => item.included);
-  const excludedDiagnoses = diagnoses.filter((item) => !item.included);
-  const includedMedications = medications.filter((item) => item.included);
-  const excludedMedications = medications.filter((item) => !item.included);
-  const warnings = selectedDetails?.warnings ?? view.warnings;
+  const diagnoses = draft?.diagnoses ?? [];
+  const medications = draft?.medications ?? [];
+  const activeDocumentId = view.documents.some((doc) => doc.id === selectedDocumentId)
+    ? selectedDocumentId : null;
+  const visibleDiagnoses = diagnoses.filter((item) =>
+    activeDocumentId === null || item.source.documentId === activeDocumentId);
+  const visibleMedications = medications.filter((item) =>
+    activeDocumentId === null || item.source.documentId === activeDocumentId);
+  const visibleWarnings = view.warnings.filter((warning) =>
+    activeDocumentId === null || warning.sourceDocumentId === activeDocumentId);
+  const includedDiagnoses = visibleDiagnoses.filter((item) => item.included);
+  const includedMedications = visibleMedications.filter((item) => item.included);
+  const finalText = draft ? formatFinalText(draft) : null;
+  const toggleExpanded = (id: string) => {
+    setExpandedItems((current) => {
+      const next = new Set(current);
+      if (next.has(id)) next.delete(id);
+      else next.add(id);
+      return next;
+    });
+  };
   const diagnosisCard = (item: DiagnosisDraft) => (
     <DiagnosisCard
       key={item.id} item={item} documents={view.documents}
+      expanded={expandedItems.has(item.id)}
+      onExpand={() => toggleExpanded(item.id)}
       onViewSource={setPreviewDoc}
       onEdit={() => setEditing({ kind: "diagnosis", item, isNew: false })}
       onToggle={() => toggleDiagnosis(item.id)}
@@ -255,6 +245,8 @@ export function ExtractionResults({
   const medicationCard = (item: MedicationDraft) => (
     <MedicationCard
       key={item.id} item={item} documents={view.documents}
+      expanded={expandedItems.has(item.id)}
+      onExpand={() => toggleExpanded(item.id)}
       onViewSource={setPreviewDoc}
       onEdit={() => setEditing({ kind: "medication", item, isNew: false })}
       onToggle={() => toggleMedication(item.id)}
@@ -265,24 +257,46 @@ export function ExtractionResults({
     <MobilePageShell>
       <ResultsHeader count={count} onBack={onBackToDocuments} />
 
+      {count > 1 && (
+        <div className="mt-5 rounded-2xl border border-border bg-surface p-4">
+          <label htmlFor="results-document-filter" className="block text-sm font-semibold text-text-primary">
+            Review by document
+          </label>
+          <select
+            id="results-document-filter"
+            className="mt-2 min-h-12 w-full rounded-xl border border-border bg-surface px-3 text-base text-text-primary"
+            value={activeDocumentId ?? ""}
+            onChange={(event) => setSelectedDocumentId(event.target.value || null)}
+          >
+            <option value="">All documents ({count})</option>
+            {view.documents.map((doc, index) => (
+              <option key={doc.id} value={doc.id}>
+                {`Document ${index + 1}: ${doc.name} (${documentStatusLabel(doc.status)})`}
+              </option>
+            ))}
+          </select>
+          <p className="mt-2 text-sm text-text-secondary">
+            {activeDocumentId
+              ? "Showing items and warnings from this document. New manual entries are associated with this document."
+              : "Showing items and warnings from all documents, including manual entries."}
+          </p>
+        </div>
+      )}
+
       <nav aria-label="Review sections" className="mt-4 flex flex-wrap gap-2">
-        <a href="#diagnoses-heading" className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Diagnoses ({includedDiagnoses.length})</a>
-        <a href="#medications-heading" className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Medications ({includedMedications.length})</a>
+        <a href="#diagnoses-heading" onClick={() => { if (diagnosisSectionRef.current) diagnosisSectionRef.current.open = true; }} className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Diagnoses ({includedDiagnoses.length})</a>
+        <a href="#medications-heading" onClick={() => { if (medicationSectionRef.current) medicationSectionRef.current.open = true; }} className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Medications ({includedMedications.length})</a>
       </nav>
 
-      {/* Patient identity — never invented; not "verified". */}
+      {/* Patient-name comparison is not identity verification. */}
       <section className="mt-4 rounded-xl border border-border bg-surface-subtle px-3 py-3" aria-label="Patient identity">
         <div className="flex items-start gap-3">
-          {view.identity.status === "names-agree" ? (
-            <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
-          ) : (
-            <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning-text" />
-          )}
+          {view.identity.status === "names-agree"
+            ? <Info aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-primary" />
+            : <TriangleExclamationPoint aria-hidden="true" className="mt-0.5 size-5 shrink-0 text-warning-text" />}
           <div className="min-w-0 flex-1">
             <h2 className="font-semibold text-text-primary">Patient identity check</h2>
-            <p className="mt-1 text-sm leading-relaxed text-text-secondary">
-            {view.identity.note}
-            </p>
+            <p className="mt-1 text-sm leading-relaxed text-text-secondary">{view.identity.note}</p>
             {view.identity.documents.length > 0 && (
               <ul className="mt-3 flex flex-col gap-2">
                 {view.identity.documents.map((identityDocument, index) => (
@@ -304,21 +318,21 @@ export function ExtractionResults({
       </section>
 
       {/* Warning summary. */}
-      <WarningSummary warnings={warnings} documents={view.documents} onViewDocument={setPreviewDoc} />
+      <WarningSummary warnings={visibleWarnings} documents={view.documents} onViewDocument={setPreviewDoc} />
 
       {/* Document list. */}
       <section className="mt-6" aria-labelledby="documents-heading">
         <h2 id="documents-heading" className="text-lg font-semibold text-text-primary">
-          Choose a document to review
+          Documents
         </h2>
         <ul className="mt-3 flex flex-col gap-2">
-          {view.documents.map((doc, index) => (
+          {view.documents.filter((doc) => activeDocumentId === null || doc.id === activeDocumentId).map((doc) => (
             <DocumentRow
               key={doc.id}
               doc={doc}
-              index={index}
-              selected={doc.id === selectedDocument?.id}
-              onSelect={() => setSelectedDocumentId(doc.id)}
+              diagnosisCount={diagnoses.filter((item) => item.source.documentId === doc.id).length}
+              medicationCount={medications.filter((item) => item.source.documentId === doc.id).length}
+              warningCount={view.warnings.filter((warning) => warning.sourceDocumentId === doc.id).length}
               onView={() => setPreviewDoc(doc)}
             />
           ))}
@@ -327,65 +341,80 @@ export function ExtractionResults({
 
       {/* Diagnoses. */}
       <section className="mt-8" aria-labelledby="diagnoses-heading">
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 id="diagnoses-heading" className="scroll-mt-6 text-lg font-semibold text-text-primary">
-            Diagnoses{selectedDocument ? ` · Document ${selectedDocumentIndex + 1}` : ""}
-          </h2>
-          <span className="shrink-0 text-sm text-text-secondary">{includedDiagnoses.length}</span>
-        </div>
-        {diagnoses.length === 0 ? (
-          <EmptyNote
-            title="No diagnoses were identified in the extraction."
-            body="Check the original document for missing information."
-          />
-        ) : (
-          includedDiagnoses.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedDiagnoses.map(diagnosisCard)}</ul>
-        )}
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={startNewDiagnosis}>
-          Add diagnosis
-        </Button>
-        {excludedDiagnoses.length > 0 && (
-          <details className="mt-4 rounded-xl border border-border bg-surface-subtle p-3">
-            <summary className="cursor-pointer text-sm font-medium text-text-primary">Excluded diagnoses ({excludedDiagnoses.length})</summary>
-            <ul className="mt-3 flex flex-col gap-3">{excludedDiagnoses.map(diagnosisCard)}</ul>
-          </details>
-        )}
+        <details ref={diagnosisSectionRef} className="group">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+            <h2 id="diagnoses-heading" className="min-w-0 flex-1 scroll-mt-6 text-lg font-semibold text-text-primary">Diagnoses</h2>
+            <span className="text-sm text-text-secondary">{includedDiagnoses.length}</span>
+            <ChevronDown aria-hidden="true" className="size-5 shrink-0 text-primary group-open:rotate-180" />
+          </summary>
+          {visibleDiagnoses.length === 0 ? (
+            <EmptyNote
+              title={activeDocumentId ? "No diagnoses shown for this document." : "No diagnoses were identified in the extraction."}
+              body="Check the original document for missing information."
+            />
+          ) : <ul className="mt-3 flex flex-col gap-2">{visibleDiagnoses.map(diagnosisCard)}</ul>}
+          <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={startNewDiagnosis}>
+            Add diagnosis
+          </Button>
+        </details>
       </section>
 
       {/* Medications. */}
       <section className="mt-8" aria-labelledby="medications-heading">
-        <div className="flex items-baseline justify-between gap-3">
-          <h2 id="medications-heading" className="scroll-mt-6 text-lg font-semibold text-text-primary">
-            Medications{selectedDocument ? ` · Document ${selectedDocumentIndex + 1}` : ""}
-          </h2>
-          <span className="shrink-0 text-sm text-text-secondary">{includedMedications.length}</span>
-        </div>
-        {medications.length === 0 ? (
-          <EmptyNote
-            title="No medications were identified in the extraction."
-            body="Check the original document for missing information."
-          />
-        ) : (
-          includedMedications.length > 0 && <ul className="mt-3 flex flex-col gap-3">{includedMedications.map(medicationCard)}</ul>
-        )}
-        <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={startNewMedication}>
-          Add medication
-        </Button>
-        {excludedMedications.length > 0 && (
-          <details className="mt-4 rounded-xl border border-border bg-surface-subtle p-3">
-            <summary className="cursor-pointer text-sm font-medium text-text-primary">Excluded medications ({excludedMedications.length})</summary>
-            <ul className="mt-3 flex flex-col gap-3">{excludedMedications.map(medicationCard)}</ul>
-          </details>
-        )}
+        <details ref={medicationSectionRef} className="group">
+          <summary className="flex min-h-12 cursor-pointer list-none items-center gap-3 rounded-xl focus-visible:outline-2 focus-visible:outline-offset-2 [&::-webkit-details-marker]:hidden">
+            <h2 id="medications-heading" className="min-w-0 flex-1 scroll-mt-6 text-lg font-semibold text-text-primary">Medications</h2>
+            <span className="text-sm text-text-secondary">{includedMedications.length}</span>
+            <ChevronDown aria-hidden="true" className="size-5 shrink-0 text-primary group-open:rotate-180" />
+          </summary>
+          {visibleMedications.length === 0 ? (
+            <EmptyNote
+              title={activeDocumentId ? "No medications shown for this document." : "No medications were identified in the extraction."}
+              body="Check the original document for missing information."
+            />
+          ) : <ul className="mt-3 flex flex-col gap-2">{visibleMedications.map(medicationCard)}</ul>}
+          <Button type="button" variant="outline" className="mt-3 min-h-11 rounded-xl text-primary" onClick={startNewMedication}>
+            Add medication
+          </Button>
+        </details>
       </section>
 
-      {/* Approval starts only from the current edited, included draft. */}
-      <div className="mt-8">
-        <Button type="button" className="min-h-12 w-full rounded-xl" disabled={!draft || !draft.diagnoses.some((item) => item.included && item.name.trim()) && !draft.medications.some((item) => item.included && (item.ingredient.trim() || item.product.trim() || item.sourceWording.trim()))} onClick={() => { reviewScroll.current = window.scrollY; setConfirmed(false); setScreen("check"); window.scrollTo(0, 0); }}>
-          Preview final text
+      {/* One approval for the included items reviewed in the sections above. */}
+      <section className="mt-8" aria-labelledby="approval-heading">
+        <h2 id="approval-heading" className="text-lg font-semibold text-text-primary">Approve reviewed information</h2>
+        <p className="mt-2 text-sm leading-relaxed text-text-secondary">
+          Approval includes all included diagnoses and medications across every document, even when a document filter is selected.
+        </p>
+        <label className="mt-4 flex cursor-pointer items-start gap-3 rounded-2xl border border-border bg-surface p-4 text-base leading-relaxed text-text-primary">
+          <input
+            type="checkbox"
+            className="mt-1 size-5 shrink-0 accent-primary focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+            checked={clinical?.confirmed ?? false}
+            disabled={!finalText?.combinedText}
+            onChange={(event) => setConfirmed(event.target.checked)}
+          />
+          <span>I reviewed the included diagnoses and medications against the original documents.</span>
+        </label>
+        <Button
+          type="button"
+          className="mt-4 min-h-12 w-full rounded-xl"
+          disabled={!clinical?.confirmed || !finalText?.combinedText}
+          onClick={() => {
+            if (approve()) {
+              reviewScroll.current = window.scrollY;
+              setScreen("approved");
+              window.scrollTo(0, 0);
+            }
+          }}
+        >
+          Approve for copying
         </Button>
-        {!includedDiagnoses.length && !includedMedications.length && <p className="mt-2 text-sm text-text-secondary">Select or add information before continuing.</p>}
-      </div>
+        {(!finalText?.combinedText || !clinical?.confirmed) && (
+          <p className="mt-2 text-sm text-text-secondary">
+            {!finalText?.combinedText ? "Select or add information before approving." : "Check the box to enable approval."}
+          </p>
+        )}
+      </section>
 
       {/* Back to documents. */}
       <div className="mt-8">
@@ -455,36 +484,44 @@ function WarningSummary({
 }) {
   if (warnings.length === 0) return null;
   return (
-    <details className="mt-4 rounded-xl border border-warning-border bg-warning-background px-4 py-3">
-      <summary className="cursor-pointer text-sm font-semibold text-warning-text">
-        <span className="inline-flex items-center gap-2">
-          <TriangleExclamationPoint aria-hidden="true" className="size-4 shrink-0" />
-          {warnings.length} item{warnings.length === 1 ? "" : "s"} need attention · Show details
-        </span>
-      </summary>
-      <ul className="mt-3 divide-y divide-warning-border">
+    <section aria-labelledby="review-checks-heading" className="mt-4 rounded-xl border border-warning-border bg-warning-background px-4 py-3">
+      <h2 id="review-checks-heading" className="flex items-center gap-2 text-sm font-semibold text-warning-text">
+        <TriangleExclamationPoint aria-hidden="true" className="size-4 shrink-0" />
+        {warnings.length} {warnings.length === 1 ? "check" : "checks"} before using this draft
+      </h2>
+      <p className="mt-1 text-sm text-warning-text">Open the source and verify the affected information.</p>
+      <ul className="mt-2 divide-y divide-warning-border">
         {warnings.map((warning) => {
           const doc = documents.find((entry) => entry.id === warning.sourceDocumentId);
           const medicationIssue = warning.targetId === "medications-heading";
+          const failed = warning.id.startsWith("warn-failed-");
+          const title = failed
+            ? "Document could not be processed"
+            : medicationIssue
+              ? "Medication detail not detected"
+              : warning.message.startsWith("OCR marked text as unclear")
+                ? "Text may be unclear"
+                : warning.message.startsWith("No readable OCR text")
+                  ? "Page may be unreadable"
+                  : "Extraction needs checking";
           return (
-            <li key={warning.id} className="py-3 text-sm leading-relaxed text-warning-text">
-              <p className="font-semibold">
-                {warning.id.startsWith("warn-failed-") ? "Document processing failed" : medicationIssue ? "Medication detail needs review" : "Extraction detail needs review"}
-              </p>
+              <li key={warning.id} className="py-3 text-sm leading-relaxed text-warning-text">
+              <p className="font-semibold">{title}</p>
+              {doc && <p className="mt-1 break-words text-xs">Source: {doc.name}</p>}
               <p className="mt-1 break-words">{warning.message}</p>
               {warning.page && <p className="mt-1">Page {warning.page}</p>}
-              {medicationIssue ? (
-                <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg" onClick={() => scrollToId("medications-heading")}>Go to medications</Button>
-              ) : doc ? (
-                <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg" onClick={() => onViewDocument(doc)} aria-label={`View document ${doc.name}`}>View document</Button>
-              ) : warning.targetId ? (
-                <Button type="button" variant="outline" className="mt-2 min-h-11 rounded-lg" onClick={() => scrollToId(warning.targetId!)}>Go to document</Button>
-              ) : null}
+              <div className="mt-2 flex flex-wrap gap-2">
+                {doc && <Button type="button" variant="outline" className="min-h-11 rounded-lg" onClick={() => onViewDocument(doc)} aria-label={`View source ${doc.name}`}>View source</Button>}
+                {medicationIssue && <Button type="button" variant="outline" className="min-h-11 rounded-lg" onClick={() => scrollToId("medications-heading")}>Go to medications</Button>}
+                {!doc && !medicationIssue && warning.targetId && (
+                  <Button type="button" variant="outline" className="min-h-11 rounded-lg" onClick={() => scrollToId(warning.targetId!)}>Go to document</Button>
+                )}
+              </div>
             </li>
           );
         })}
       </ul>
-    </details>
+    </section>
   );
 }
 
@@ -492,7 +529,10 @@ function scrollToId(id: string) {
   const reduceMotion =
     typeof window !== "undefined" &&
     window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
-  document.getElementById(id)?.scrollIntoView({
+  const target = document.getElementById(id);
+  const section = target?.closest("details");
+  if (section) section.open = true;
+  target?.scrollIntoView({
     behavior: reduceMotion ? "auto" : "smooth",
     block: "center",
   });
@@ -500,27 +540,20 @@ function scrollToId(id: string) {
 
 /* ---------- documents ---------- */
 
-function DocumentRow({
-  doc,
-  index,
-  selected,
-  onSelect,
-  onView,
-}: {
+function DocumentRow({ doc, diagnosisCount, medicationCount, warningCount, onView }: {
   doc: DocumentSummary;
-  index: number;
-  selected: boolean;
-  onSelect: () => void;
+  diagnosisCount: number;
+  medicationCount: number;
+  warningCount: number;
   onView: () => void;
 }) {
   return (
-    <li id={`doc-${doc.id}`} className={`min-w-0 scroll-mt-4 rounded-2xl border bg-surface p-3 ${selected ? "border-primary ring-1 ring-primary" : "border-border"}`}>
+    <li id={`doc-${doc.id}`} className="min-w-0 scroll-mt-4 rounded-2xl border border-border bg-surface p-3">
       <div className="flex min-w-0 items-start gap-3">
       <span className="flex size-11 shrink-0 items-center justify-center rounded-xl bg-primary-soft text-primary">
         <FileText aria-hidden="true" className="size-5" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-0.5">
-        <span className="text-sm font-semibold text-text-secondary">Document {index + 1}</span>
         <span className="line-clamp-2 [overflow-wrap:anywhere] text-base font-medium leading-snug text-text-primary" title={doc.name}>{doc.name}</span>
         <span className="text-sm text-text-secondary">{documentStatusLabel(doc.status)}</span>
         {typeof doc.pageCount === "number" ? (
@@ -528,24 +561,17 @@ function DocumentRow({
             {doc.pageCount} page{doc.pageCount === 1 ? "" : "s"}
           </span>
         ) : null}
+        <span className="text-xs text-text-secondary">
+          {diagnosisCount} diagnoses · {medicationCount} medications
+          {warningCount > 0 ? ` · ${warningCount} ${warningCount === 1 ? "check" : "checks"}` : ""}
+        </span>
         {/* Document date only if extracted; backend provides none. */}
         <span className="text-xs text-text-secondary">Document date not identified.</span>
       </span>
       </div>
-      <div className="mt-3 flex flex-wrap gap-2">
-        <Button
-          type="button"
-          variant={selected ? "default" : "outline"}
-          onClick={onSelect}
-          aria-pressed={selected}
-          className="min-h-11 rounded-xl"
-        >
-          {selected ? "Currently reviewing" : `Review Document ${index + 1}`}
-        </Button>
-        <Button type="button" variant="outline" onClick={onView} aria-label={`Preview ${doc.name}`} className="min-h-11 rounded-xl text-primary">
-          Preview
-        </Button>
-      </div>
+      <Button type="button" variant="outline" onClick={onView} aria-label={`Preview ${doc.name}`} className="mt-3 min-h-11 rounded-xl text-primary">
+        Preview
+      </Button>
     </li>
   );
 }

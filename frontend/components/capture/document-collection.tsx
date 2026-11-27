@@ -47,7 +47,7 @@ const UNDO_MS = 6000;
 /**
  * Mobile document-collection view. Distinct empty vs populated states;
  * append-only scan/import; two-line names + full name in preview;
- * consistent labelled Preview for images and PDFs; 44–48px targets;
+ * accessible icon-only Preview for images and PDFs; 44–48px targets;
  * removable with brief Undo (URL retained until Undo expires); no
  * invented dates/patient names/page counts; in-memory only. Backend
  * and extraction behaviour unchanged.
@@ -241,10 +241,10 @@ export function DocumentCollection() {
         <div
           role="status"
           aria-live="polite"
-          className="mt-4 flex items-center justify-between gap-3 rounded-xl border border-border bg-surface-subtle px-4 py-3"
+          className="mt-4 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-border bg-surface px-4 py-3"
         >
-          <p className="min-w-0 flex-1 truncate text-sm text-text-primary">
-            Removed <span className="font-medium">{undoDoc.name}</span>
+          <p className="min-w-0 flex-1 break-words text-sm text-text-primary">
+            Removed <span className="font-medium">{undoDoc.name}</span>. You can undo this removal.
           </p>
           <Button
             type="button"
@@ -489,27 +489,29 @@ function DocumentCard({
         </span>
       </span>
       </div>
-      <div className="mt-3 flex flex-col gap-2 border-t border-border pt-3 min-[380px]:flex-row">
-        {/* Consistent labelled Preview for images AND PDFs. */}
+      <div className="mt-3 flex justify-end gap-2 border-t border-border pt-3">
+        {/* Icon-only actions; labels remain available to assistive technology. */}
         <Button
           type="button"
-          variant="outline"
+          variant="ghost"
+          size="icon"
           onClick={onPreview}
           aria-label={`Preview ${doc.name}`}
-          className="min-h-12 min-w-0 flex-1 rounded-xl"
+          title="Preview document"
+          className="size-12 rounded-xl text-primary hover:bg-primary-soft"
         >
-          <Eye aria-hidden="true" className="size-4" />
-          Preview
+          <Eye aria-hidden="true" className="size-5" />
         </Button>
         <Button
           type="button"
           variant="outline"
+          size="icon"
           onClick={onRemove}
           aria-label={`Remove document ${doc.name}`}
-          className="min-h-12 min-w-0 flex-1 rounded-xl text-text-secondary hover:bg-danger-background hover:text-danger-text"
+          title="Remove document"
+          className="size-12 rounded-xl border-danger-text/30 bg-danger-background text-danger-text hover:bg-danger-text hover:text-white"
         >
-          <Trash aria-hidden="true" className="size-4" />
-          Remove document
+          <Trash aria-hidden="true" className="size-5" />
         </Button>
       </div>
     </li>

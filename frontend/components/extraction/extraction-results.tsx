@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
+import { useRouter } from "next/navigation";
 
 import {
   ArrowLeft,
@@ -86,7 +87,9 @@ export function ExtractionResults({
     | { kind: "medication"; item: MedicationDraft; isNew: boolean }
     | null
   >(null);
-  const { clinical, updateDraft, setConfirmed, approve } = usePatientSession();
+  const router = useRouter();
+  const { clinical, updateDraft, setConfirmed, approve, clearSession } = usePatientSession();
+  const [finishOpen, setFinishOpen] = useState(false);
   const [hasApprovedOnce, setHasApprovedOnce] = useState(() => Boolean(clinical?.approval));
   const [copied, setCopied] = useState<"diagnoses" | "medications" | "all" | null>(null);
   const [copyError, setCopyError] = useState("");
@@ -358,7 +361,7 @@ export function ExtractionResults({
         <a href="#medications-heading" onClick={() => { if (medicationSectionRef.current) medicationSectionRef.current.open = true; }} className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Medications ({includedMedications.length})</a>
       </nav>
 
-      {view.identity.status !== "names-agree" && (
+      {(view.identity.status === "possible-mismatch" || view.identity.status === "unverified") && (
         <PatientIdentityCheck identity={view.identity} documents={view.documents} onViewDocument={setPreviewDoc} />
       )}
 
@@ -418,11 +421,32 @@ export function ExtractionResults({
         </p>}
       </section>
 
-      {/* Back to documents. */}
-      <div className="mt-8">
+      {/* Session actions stay outside the copy bar so copying remains the next step. */}
+      <div className="mt-8 flex flex-col gap-2">
         <Button type="button" variant="outline" className="min-h-12 w-full rounded-xl" onClick={onBackToDocuments}>
           Back to documents
         </Button>
+        {approved && (
+          <Dialog open={finishOpen} onOpenChange={setFinishOpen}>
+            <DialogTrigger render={<Button type="button" variant="outline" className="min-h-12 w-full rounded-xl" />}>
+              Finish session
+            </DialogTrigger>
+            <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl">
+              <DialogHeader><DialogTitle className="pr-11 text-lg">Finish session?</DialogTitle></DialogHeader>
+              <p className="text-base leading-relaxed">
+                This clears the current temporary session on this device. Text already copied to the clipboard is not cleared automatically.
+              </p>
+              <div className="flex flex-col gap-2">
+                <Button type="button" variant="outline" className="min-h-12" onClick={() => setFinishOpen(false)}>Keep session</Button>
+                <Button type="button" className="min-h-12" onClick={() => {
+                  setFinishOpen(false);
+                  clearSession();
+                  router.replace("/");
+                }}>Finish session</Button>
+              </div>
+            </DialogContent>
+          </Dialog>
+        )}
       </div>
       <div aria-hidden="true" style={{ height: actionHeight }} />
 

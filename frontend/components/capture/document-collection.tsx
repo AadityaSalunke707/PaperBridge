@@ -457,40 +457,32 @@ function DocumentCard({
   const image = isImageDocument(doc.mimeType, doc.name);
 
   return (
-    <li className="min-w-0 rounded-2xl border border-border bg-surface p-3 shadow-[0_4px_16px_rgba(20,36,58,0.04)]">
-      <div className="flex min-w-0 items-start gap-3">
-      <span className="flex size-12 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary-soft text-primary">
+    <li className="flex min-w-0 items-center gap-2 rounded-2xl border border-border bg-surface p-3">
+      <button
+        type="button"
+        onClick={onPreview}
+        aria-label={`Preview ${doc.name}`}
+        className="flex size-11 shrink-0 items-center justify-center overflow-hidden rounded-xl bg-primary-soft text-primary focus-visible:outline-2 focus-visible:outline-offset-2"
+      >
         {image && doc.previewUrl ? (
-          // Temporary object URL; not a remote/optimised image. alt provided.
+          // Button names the preview; avoid repeating the filename.
           // eslint-disable-next-line @next/next/no-img-element
-          <img
-            src={doc.previewUrl}
-            alt={`Preview of ${doc.name}`}
-            className="size-full object-cover"
-          />
+          <img src={doc.previewUrl} alt="" className="size-full object-cover" />
         ) : (
           <FileText aria-hidden="true" className="size-6" />
         )}
-      </span>
+      </button>
 
-      <span className="flex min-w-0 flex-1 flex-col gap-1">
-        {/* Filename wraps to two lines; full name in title + preview. */}
-        <span
-          className="line-clamp-2 [overflow-wrap:anywhere] text-base font-semibold leading-snug text-text-primary"
-          title={doc.name}
-        >
+      <div className="min-w-0 flex-1">
+        {/* Full filename remains in the DOM and in title when visually clamped. */}
+        <span className="line-clamp-2 [overflow-wrap:anywhere] text-sm font-semibold leading-snug text-text-primary" title={doc.name}>
           {doc.name}
         </span>
-        <span className="text-xs text-text-secondary">
-          {SOURCE_LABEL[doc.source]}
+        <span className="mt-1 block break-words text-xs leading-snug text-text-secondary">
+          {SOURCE_LABEL[doc.source]} · {formatFileSize(doc.file.size)}
         </span>
-        <span className="text-xs text-text-secondary">
-          {formatFileSize(doc.file.size)}
-        </span>
-      </span>
       </div>
-      <div className="mt-3 flex justify-end gap-2 border-t border-border pt-3">
-        {/* Icon-only actions; labels remain available to assistive technology. */}
+      <div className="flex shrink-0 items-center gap-1">
         <Button
           type="button"
           variant="ghost"
@@ -498,7 +490,7 @@ function DocumentCard({
           onClick={onPreview}
           aria-label={`Preview ${doc.name}`}
           title="Preview document"
-          className="size-12 rounded-xl text-primary hover:bg-primary-soft"
+          className="size-11 rounded-xl bg-primary-soft text-primary hover:bg-primary-soft/80"
         >
           <Eye aria-hidden="true" className="size-5" />
         </Button>
@@ -509,7 +501,7 @@ function DocumentCard({
           onClick={onRemove}
           aria-label={`Remove document ${doc.name}`}
           title="Remove document"
-          className="size-12 rounded-xl border-danger-text/30 bg-danger-background text-danger-text hover:bg-danger-text hover:text-white"
+          className="size-11 rounded-xl border-transparent bg-danger-background text-danger-text hover:bg-danger-text hover:text-white"
         >
           <Trash aria-hidden="true" className="size-5" />
         </Button>

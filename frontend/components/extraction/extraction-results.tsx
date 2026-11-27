@@ -41,7 +41,7 @@ import {
   type ExtractionWarning,
 } from "@/lib/extraction-results";
 import type { ExtractionResponse } from "@/lib/extraction-adapter";
-import type { PatientIdentityComparison, PatientIdentityDocument } from "@/lib/patient-identity";
+import type { PatientIdentityComparison } from "@/lib/patient-identity";
 import {
   newDiagnosis,
   newMedication,
@@ -343,15 +343,11 @@ export function ExtractionResults({
                 </li>
                 {view.documents.map((doc) => (
                   <DocumentRow key={doc.id} doc={doc} selected={activeDocumentId === doc.id}
-                    identity={view.identity.documents.find((entry) => entry.documentId === doc.id)}
                     onSelect={() => { setSelectedDocumentId(doc.id); closeSelector(); }}
                     onView={(button) => { selectorEyeRef.current = button; setSelectorPreview(doc); }}
                   />
                 ))}
               </ul>
-              {view.identity.status === "names-agree" && (
-                <p className="text-xs leading-relaxed text-text-secondary">{view.identity.note}</p>
-              )}
             </>
           )}
         </DialogContent>
@@ -362,7 +358,9 @@ export function ExtractionResults({
         <a href="#medications-heading" onClick={() => { if (medicationSectionRef.current) medicationSectionRef.current.open = true; }} className="inline-flex min-h-11 items-center rounded-full border border-border bg-surface px-3 text-sm font-medium text-primary hover:bg-primary-soft">Medications ({includedMedications.length})</a>
       </nav>
 
-      {view.identity.status !== "names-agree" && <PatientIdentityCheck identity={view.identity} />}
+      {view.identity.status !== "names-agree" && (
+        <PatientIdentityCheck identity={view.identity} documents={view.documents} onViewDocument={setPreviewDoc} />
+      )}
 
       {/* Warning summary. */}
       <WarningSummary warnings={visibleWarnings} documents={view.documents} onViewDocument={setPreviewDoc} onOpenDocuments={() => setFilterOpen(true)} />
@@ -540,32 +538,62 @@ function ResultsHeader({ count, onBack, status = "draft" }: { count: number; onB
   );
 }
 
-function PatientIdentityCheck({ identity }: { identity: PatientIdentityComparison }) {
+function PatientIdentityCheck({
+  identity, documents, onViewDocument,
+}: {
+  identity: PatientIdentityComparison;
+  documents: DocumentSummary[];
+  onViewDocument: (doc: DocumentSummary) => void;
+}) {
   const mismatch = identity.status === "possible-mismatch";
   const tone = mismatch
     ? "border-danger-text/25 bg-danger-background text-danger-text"
     : "border-warning-border bg-warning-background text-warning-text";
+  const affected = identity.status === "unverified"
+    ? identity.documents.filter((doc) => !doc.patientName)
+    : identity.documents;
   return (
     <section className={`mt-4 rounded-xl border px-3 py-3 ${tone}`} aria-labelledby="identity-heading">
       <div className="flex items-center gap-2">
         <TriangleExclamationPoint aria-hidden="true" className="size-5 shrink-0" />
-        <h2 id="identity-heading" className="font-semibold">Patient identity check</h2>
+        <h2 id="identity-heading" className="font-semibold">
+          {mismatch ? "Conflicting patient names" : identity.status === "unverified" ? "Patient name missing" : "Patient identity needs review"}
+        </h2>
       </div>
       <p className="mt-2 text-sm leading-relaxed">{identity.note}</p>
+      {affected.length > 0 && (
+        <>
+          <p className="mt-2 text-sm font-medium">{mismatch ? "Documents with conflicting names:" : "Affected documents:"}</p>
+          <ul className="mt-1 list-inside list-disc text-sm">
+            {affected.map((doc) => (
+              <li key={doc.documentId} className="break-words [overflow-wrap:anywhere]">{doc.documentName}</li>
+            ))}
+          </ul>
+        </>
+      )}
       {identity.documents.length > 0 && (
         <details className="mt-3 border-t border-current/20 pt-2">
-          <summary className="min-h-11 cursor-pointer py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2">
-            Names by document ({identity.documents.length})
+          <summary className="flex min-h-11 cursor-pointer items-center rounded py-2 text-sm font-semibold focus-visible:outline-2 focus-visible:outline-offset-2">
+            Review patient details
           </summary>
           <ul className="mt-2 flex flex-col gap-3 pb-1">
-            {identity.documents.map((doc, index) => (
-              <li key={doc.documentId} className="min-w-0 text-sm">
-                <span className="block break-words font-medium [overflow-wrap:anywhere]">Document {index + 1}: {doc.documentName}</span>
-                <span className={`mt-1 block break-words ${doc.patientName && mismatch ? "text-danger-text" : "text-warning-text"}`}>
-                  {doc.patientName ? `Name read: ${doc.patientName.name} · Page ${doc.patientName.page}` : "Patient name not identified"}
-                </span>
-              </li>
-            ))}
+            {identity.documents.map((doc, index) => {
+              const sourceDoc = documents.find((source) => source.id === doc.documentId);
+              return (
+                <li key={doc.documentId} className="min-w-0 text-sm">
+                  <span className="block break-words font-medium [overflow-wrap:anywhere]">Document {index + 1}: {doc.documentName}</span>
+                  <span className="mt-1 block break-words">
+                    {doc.patientName ? `Name read: ${doc.patientName.name} · Page ${doc.patientName.page}` : "Patient name not identified"}
+                  </span>
+                  {sourceDoc && (
+                    <Button type="button" variant="outline" className="mt-2 min-h-11 max-w-full rounded-lg whitespace-normal [overflow-wrap:anywhere]"
+                      onClick={() => onViewDocument(sourceDoc)}>
+                      Preview {doc.documentName}
+                    </Button>
+                  )}
+                </li>
+              );
+            })}
           </ul>
         </details>
       )}
@@ -641,10 +669,9 @@ function scrollToId(id: string) {
 
 /* ---------- documents ---------- */
 
-function DocumentRow({ doc, selected, identity, onSelect, onView }: {
+function DocumentRow({ doc, selected, onSelect, onView }: {
   doc: DocumentSummary;
   selected: boolean;
-  identity?: PatientIdentityDocument;
   onSelect: () => void;
   onView: (button: HTMLButtonElement) => void;
 }) {
@@ -669,16 +696,6 @@ function DocumentRow({ doc, selected, identity, onSelect, onView }: {
           <Eye aria-hidden="true" className="size-5" />
         </Button>
       </div>
-      {identity && (
-        <details className="mt-1 min-w-0 border-t border-border px-2 pt-1 text-xs text-text-secondary">
-          <summary className="cursor-pointer rounded py-2 focus-visible:outline-2 focus-visible:outline-offset-2">Patient-name details</summary>
-          <p className="pb-2 break-words [overflow-wrap:anywhere]">
-            {identity.patientName
-              ? `Name read: ${identity.patientName.name} · Page ${identity.patientName.page}`
-              : "Patient name not identified"}
-          </p>
-        </details>
-      )}
     </li>
   );
 }

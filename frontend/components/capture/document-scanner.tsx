@@ -6,6 +6,7 @@ import { Camera, Image as ImageIcon, X } from "lucide-react";
 
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { Button } from "@/components/ui/button";
+import { autoCropDocument, type AutoCropResult } from "@/lib/document-crop";
 
 /**
  * Direct camera capture. Uses the full camera frame at the highest practical
@@ -16,7 +17,7 @@ export function DocumentScanner({
   onClose,
   onImportFallback,
 }: {
-  onAccepted: (file: File) => void;
+  onAccepted: (result: AutoCropResult) => void;
   onClose: () => void;
   onImportFallback: () => void;
 }) {
@@ -26,6 +27,7 @@ export function DocumentScanner({
 
   const [cameraActive, setCameraActive] = useState(false);
   const [cameraMessage, setCameraMessage] = useState<string | null>(null);
+  const [processingCapture, setProcessingCapture] = useState(false);
 
   const stopCamera = useCallback(() => {
     streamRef.current?.getTracks().forEach((track) => track.stop());
@@ -84,6 +86,17 @@ export function DocumentScanner({
     onClose();
   };
 
+  const acceptCapture = async (blob: Blob) => {
+    setProcessingCapture(true);
+    const original = new File([blob], `scan-${Date.now()}.jpg`, {
+      type: "image/jpeg",
+    });
+    const result = await autoCropDocument(original);
+    stopCamera();
+    onAccepted(result);
+    onClose();
+  };
+
   const capture = () => {
     const video = videoRef.current;
     const canvas = canvasRef.current;
@@ -104,16 +117,11 @@ export function DocumentScanner({
     canvas.toBlob(
       (blob) => {
         if (!blob) {
+          setProcessingCapture(false);
           setCameraMessage("Could not capture the image. Please try again or use Import.");
           return;
         }
-
-        const file = new File([blob], `scan-${Date.now()}.jpg`, {
-          type: "image/jpeg",
-        });
-        stopCamera();
-        onAccepted(file);
-        onClose();
+        void acceptCapture(blob);
       },
       "image/jpeg",
       0.98,
@@ -131,6 +139,7 @@ export function DocumentScanner({
           variant="ghost"
           size="icon"
           onClick={close}
+          disabled={processingCapture}
           aria-label="Close scanner"
           className="size-12 rounded-xl"
         >
@@ -166,29 +175,30 @@ export function DocumentScanner({
         )}
 
         <p className="shrink-0 text-center text-sm text-text-secondary">
-          Hold your phone upright and fit the whole A4 page in the frame.
+          Fit the whole page in the frame. Clear edges are cropped automatically.
         </p>
 
         <div className="grid shrink-0 grid-cols-2 gap-2">
           <Button
             type="button"
+            variant="outline"
             className="min-h-14 w-full rounded-xl"
-            onClick={capture}
-            disabled={!cameraActive}
-            aria-label="Capture document"
+            onClick={onImportFallback}
+            disabled={processingCapture}
           >
-            <Camera aria-hidden="true" className="size-5" />
-            Capture
+            <ImageIcon aria-hidden="true" className="size-4" />
+            Import
           </Button>
 
           <Button
             type="button"
-            variant="outline"
             className="min-h-14 w-full rounded-xl"
-            onClick={onImportFallback}
+            onClick={capture}
+            disabled={!cameraActive || processingCapture}
+            aria-label="Capture document"
           >
-            <ImageIcon aria-hidden="true" className="size-4" />
-            Import
+            <Camera aria-hidden="true" className="size-5" />
+            {processingCapture ? "Cropping…" : "Capture"}
           </Button>
         </div>
       </div>

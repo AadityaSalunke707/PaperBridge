@@ -13,6 +13,10 @@ npm run dev      # http://localhost:3000
 
 On iPhone, open over HTTPS (or localhost) so camera capture works.
 
+JPEG/PNG scans and imports are checked locally for page edges and
+perspective-corrected when the corners are clear. If detection is uncertain,
+the original image is kept; PDFs are unchanged.
+
 ## Scripts
 
 - `npm run dev` — dev server
@@ -39,7 +43,7 @@ components/
   ui/                shadcn/ui primitives (button, card, alert, dialog) — generated
 
 hooks/               useDocumentSelection (local in-memory state)
-lib/                 document-selection + extraction-adapter helpers + utils (cn)
+lib/                 document-selection, local document crop, extraction helpers + utils (cn)
 types/               Shared types (DocumentSource, SelectedDocument, ...)
 ```
 
@@ -53,7 +57,7 @@ types/               Shared types (DocumentSource, SelectedDocument, ...)
 
 ## Data & integration boundaries
 
-- Selected documents are **in memory only**: never persisted (localStorage/IndexedDB), never uploaded, never logged, never sent to analytics.
+- Selected documents are **in memory only** until extraction starts: never persisted (localStorage/IndexedDB), never logged, never sent to analytics. Image edge detection and cropping happen locally; extraction uploads the selected files to the configured backend.
 - Temporary `URL.createObjectURL`s are revoked when the session is cleared/unmounts; on removal they are retained for a brief Undo then revoked; never while a preview or Undo needs them.
 - **`onFilesSelected(files, source)`** (`source`: `"camera" | "import"`) is the integration boundary; it does not upload. `MAX_FILE_SIZE_BYTES` / `MAX_DOCUMENT_COUNT` are `null` pending backend agreement. Supported types (JPEG/PNG/PDF) are configuration.
 - **HEIC/iPhone:** support flagged as a backend integration requirement; files are never silently relabelled.

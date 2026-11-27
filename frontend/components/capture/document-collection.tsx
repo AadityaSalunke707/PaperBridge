@@ -12,7 +12,7 @@ import {
   Undo2,
   Upload,
 } from "lucide-react";
-import { useRouter } from "next/navigation";
+import { usePathname, useRouter } from "next/navigation";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { InvalidFilesAlert } from "@/components/capture/invalid-files-alert";
@@ -20,6 +20,7 @@ import { DocumentScanner } from "@/components/capture/document-scanner";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
+import { autoCropDocument, type AutoCropResult } from "@/lib/document-crop";
 import {
   Dialog,
   DialogContent,
@@ -53,10 +54,13 @@ const UNDO_MS = 6000;
  */
 export function DocumentCollection() {
   const router = useRouter();
+  const pathname = usePathname();
   const scanInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
   const [previewId, setPreviewId] = useState<string | null>(null);
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [preparingFiles, setPreparingFiles] = useState(false);
+  const [cropNotice, setCropNotice] = useState<string | null>(null);
 
   const {
     documents,
@@ -75,17 +79,39 @@ export function DocumentCollection() {
   const undoDocRef = useRef<SelectedDocument | null>(null);
   const undoTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
+  const preparingFilesRef = useRef(false);
+  const extractingRef = useRef(false);
+
+  useEffect(() => {
+    if (pathname !== "/documents") {
+      extractingRef.current = false;
+    }
+  }, [pathname]);
+
   const openScanPicker = () => setScannerOpen(true); // custom scanner
   const openImportPicker = () => importInputRef.current?.click();
 
-  const handleAdd = (
+  const handleAdd = async (
     event: ChangeEvent<HTMLInputElement>,
     source: DocumentSource,
   ) => {
-    // Cancelling the picker leaves files unchanged; previews unaffected.
     const files = event.target.files ? Array.from(event.target.files) : null;
-    addFiles(files, source); // appends; never replaces
     event.target.value = "";
+    if (!files?.length || preparingFilesRef.current) return;
+
+    preparingFilesRef.current = true;
+    setPreparingFiles(true);
+    try {
+      const results: AutoCropResult[] = [];
+      for (const file of files) {
+        results.push(await autoCropDocument(file));
+      }
+      addFiles(results.map((result) => result.file), source);
+      setCropNotice(cropNoticeFor(results));
+    } finally {
+      preparingFilesRef.current = false;
+      setPreparingFiles(false);
+    }
   };
 
   const clearUndoTimer = useCallback(() => {
@@ -135,8 +161,7 @@ export function DocumentCollection() {
 
   const count = documents.length;
 
-  // Start extraction (unchanged); prevent duplicate submissions.
-  const extractingRef = useRef(false);
+  // Prevent a cached documents route from keeping its navigation lock.
   const startExtraction = () => {
     if (count === 0 || extractingRef.current) return;
     extractingRef.current = true;
@@ -146,7 +171,10 @@ export function DocumentCollection() {
   if (scannerOpen) {
     return (
       <DocumentScanner
-        onAccepted={(file) => { addFiles([file], "camera"); }}
+        onAccepted={(result) => {
+          addFiles([result.file], "camera");
+          setCropNotice(cropNoticeFor([result]));
+        }}
         onClose={() => setScannerOpen(false)}
         onImportFallback={() => { setScannerOpen(false); openImportPicker(); }}
       />
@@ -173,17 +201,33 @@ export function DocumentCollection() {
       </header>
 
       {count === 0 ? (
-        <EmptyState onScan={openScanPicker} onImport={openImportPicker} />
+        <EmptyState
+          onScan={openScanPicker}
+          onImport={openImportPicker}
+          disabled={preparingFiles}
+        />
       ) : (
         <PopulatedState
           count={count}
           documents={documents}
+          disabled={preparingFiles}
           onPreview={(id) => setPreviewId(id)}
           onRemove={removeWithUndo}
           onScanAnother={openScanPicker}
           onImportMore={openImportPicker}
           onExtract={startExtraction}
         />
+      )}
+
+      {preparingFiles && (
+        <p role="status" className="mt-4 text-center text-sm text-text-secondary">
+          Checking image edges…
+        </p>
+      )}
+      {cropNotice && (
+        <p role="status" className="mt-4 rounded-xl bg-surface-subtle px-3 py-2 text-sm text-text-secondary">
+          {cropNotice}
+        </p>
       )}
 
       <InvalidFilesAlert
@@ -257,12 +301,29 @@ export function DocumentCollection() {
   );
 }
 
+function cropNoticeFor(results: AutoCropResult[]): string | null {
+  const images = results.filter((result) => result.status !== "not-image");
+  if (images.length === 0) return null;
+  if (images.every((result) => result.status === "cropped")) {
+    return "Page edges detected. Images were cropped automatically.";
+  }
+  if (images.some((result) => result.status === "failed")) {
+    return "Some images could not be cropped, so their original files were kept.";
+  }
+  if (images.some((result) => result.status === "not-detected")) {
+    return "Page corners were unclear for some images, so those original files were kept.";
+  }
+  return null;
+}
+
 function EmptyState({
   onScan,
   onImport,
+  disabled,
 }: {
   onScan: () => void;
   onImport: () => void;
+  disabled: boolean;
 }) {
   return (
     <section className="mt-6" aria-labelledby="documents-heading">
@@ -279,6 +340,7 @@ function EmptyState({
         <Button
           type="button"
           onClick={onScan}
+          disabled={disabled}
           className="min-h-12 w-full rounded-xl"
         >
           <Camera aria-hidden="true" className="size-4" />
@@ -288,6 +350,7 @@ function EmptyState({
           type="button"
           variant="outline"
           onClick={onImport}
+          disabled={disabled}
           className="min-h-12 w-full rounded-xl"
         >
           <Upload aria-hidden="true" className="size-4" />
@@ -301,6 +364,7 @@ function EmptyState({
 function PopulatedState({
   count,
   documents,
+  disabled,
   onPreview,
   onRemove,
   onScanAnother,
@@ -309,6 +373,7 @@ function PopulatedState({
 }: {
   count: number;
   documents: SelectedDocument[];
+  disabled: boolean;
   onPreview: (id: string) => void;
   onRemove: (id: string) => void;
   onScanAnother: () => void;
@@ -347,6 +412,7 @@ function PopulatedState({
           type="button"
           variant="outline"
           onClick={onScanAnother}
+          disabled={disabled}
           className="min-h-12 rounded-xl"
         >
           <Camera aria-hidden="true" className="size-4" />
@@ -356,6 +422,7 @@ function PopulatedState({
           type="button"
           variant="outline"
           onClick={onImportMore}
+          disabled={disabled}
           className="min-h-12 rounded-xl"
         >
           <Upload aria-hidden="true" className="size-4" />
@@ -368,6 +435,7 @@ function PopulatedState({
         <Button
           type="button"
           onClick={onExtract}
+          disabled={disabled}
           className="min-h-12 w-full rounded-xl"
         >
           Extract information

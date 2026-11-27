@@ -61,15 +61,16 @@ export function ExtractionProcessing({
   // Attempt tracking: no duplicate submissions; ignore late/abandoned.
   const attemptSeqRef = useRef(0);
   const activeAttemptRef = useRef<number | null>(null);
-  const startedRef = useRef(false);
+  const startedDocumentKeyRef = useRef<string | null>(null);
   const mountedRef = useRef(true);
 
-  // Latest values in refs; extraction starts exactly once. Refs are
+  // Latest values in refs; extraction starts once per document set. Refs are
   // synced in effects (never assigned during render).
   const adapterRef = useRef(resolvedAdapter);
   const documentsRef = useRef(documents);
   const onCompleteRef = useRef(onComplete);
   const setExtractionRef = useRef(setExtraction);
+  const documentKey = documents.map((document) => document.id).join("|");
 
   useEffect(() => { adapterRef.current = resolvedAdapter; }, [resolvedAdapter]);
   useEffect(() => { documentsRef.current = documents; }, [documents]);
@@ -145,12 +146,18 @@ export function ExtractionProcessing({
     };
   }, []);
 
-  // Start extraction once.
+  // Start once for each selected document set.
   useEffect(() => {
-    if (startedRef.current || clinical || documents.length === 0) return;
-    startedRef.current = true;
+    if (
+      clinical ||
+      documents.length === 0 ||
+      startedDocumentKeyRef.current === documentKey
+    ) {
+      return;
+    }
+    startedDocumentKeyRef.current = documentKey;
     void start(++attemptSeqRef.current);
-  }, [start, clinical, documents.length]);
+  }, [start, clinical, documents.length, documentKey]);
 
   const startNewAttempt = useCallback(() => {
     if (activeAttemptRef.current !== null) return; // no duplicate submissions

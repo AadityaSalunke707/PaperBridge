@@ -15,6 +15,7 @@ export function DocumentActionCard({
   icon,
   onClick,
   recommended = false,
+  disabled = false,
   className,
 }: {
   title: string;
@@ -23,12 +24,14 @@ export function DocumentActionCard({
   onClick: () => void;
   /** Stronger indigo border emphasis for the recommended action. */
   recommended?: boolean;
+  disabled?: boolean;
   className?: string;
 }) {
   return (
     <button
       type="button"
       onClick={onClick}
+      disabled={disabled}
       className={cn(
         "group flex min-h-[104px] w-full touch-manipulation items-center gap-4 rounded-2xl border bg-surface px-4 py-4 text-left",
         "shadow-[0_4px_16px_rgba(20,36,58,0.04)] transition",
@@ -41,6 +44,7 @@ export function DocumentActionCard({
         "active:border-primary active:bg-primary-soft",
         // keyboard focus
         "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        "disabled:cursor-not-allowed disabled:opacity-60",
         className,
       )}
     >

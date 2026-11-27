@@ -53,36 +53,6 @@ export function perspectiveCoeffs(from: Point[], to: Point[]): number[] {
   return solve8(a, b);
 }
 
-function applyCoeffs(c: number[], x: number, y: number): Point {
-  const denom = c[6] * x + c[7] * y + 1;
-  return { x: (c[0] * x + c[1] * y + c[2]) / denom, y: (c[3] * x + c[4] * y + c[5]) / denom };
-}
-
-function bilinear(
-  data: Uint8ClampedArray,
-  w: number,
-  h: number,
-  x: number,
-  y: number,
-  channel: number,
-): number {
-  const x0 = Math.floor(x);
-  const y0 = Math.floor(y);
-  const x1 = Math.min(x0 + 1, w - 1);
-  const y1 = Math.min(y0 + 1, h - 1);
-  const dx = x - x0;
-  const dy = y - y0;
-
-  const px = (xx: number, yy: number) => {
-    if (xx < 0 || yy < 0 || xx >= w || yy >= h) return 255; // pad white
-    return data[(yy * w + xx) * 4 + channel];
-  };
-
-  const top = px(x0, y0) * (1 - dx) + px(x1, y0) * dx;
-  const bottom = px(x0, y1) * (1 - dx) + px(x1, y1) * dx;
-  return Math.round(top * (1 - dy) + bottom * dy);
-}
-
 /**
  * Warp `source` so `corners` (ordered TL, TR, BR, BL, in source px)
  * fill a straight `outW`x`outH` rectangle. High quality; no
@@ -112,11 +82,48 @@ export function warpPerspective(
 
   for (let y = 0; y < outH; y += 1) {
     for (let x = 0; x < outW; x += 1) {
-      const s = applyCoeffs(coeffs, x, y);
       const o = (y * outW + x) * 4;
-      out.data[o] = bilinear(srcData, sw, sh, s.x, s.y, 0);
-      out.data[o + 1] = bilinear(srcData, sw, sh, s.x, s.y, 1);
-      out.data[o + 2] = bilinear(srcData, sw, sh, s.x, s.y, 2);
+      const denominator = coeffs[6] * x + coeffs[7] * y + 1;
+      const sx = (coeffs[0] * x + coeffs[1] * y + coeffs[2]) / denominator;
+      const sy = (coeffs[3] * x + coeffs[4] * y + coeffs[5]) / denominator;
+      if (
+        !Number.isFinite(sx) ||
+        !Number.isFinite(sy) ||
+        sx < 0 ||
+        sy < 0 ||
+        sx >= sw ||
+        sy >= sh
+      ) {
+        out.data[o] = 255;
+        out.data[o + 1] = 255;
+        out.data[o + 2] = 255;
+        out.data[o + 3] = 255;
+        continue;
+      }
+
+      const x0 = Math.floor(sx);
+      const y0 = Math.floor(sy);
+      const x1 = Math.min(x0 + 1, sw - 1);
+      const y1 = Math.min(y0 + 1, sh - 1);
+      const dx = sx - x0;
+      const dy = sy - y0;
+      const i00 = (y0 * sw + x0) * 4;
+      const i10 = (y0 * sw + x1) * 4;
+      const i01 = (y1 * sw + x0) * 4;
+      const i11 = (y1 * sw + x1) * 4;
+      const topWeight = 1 - dy;
+      const bottomWeight = dy;
+      for (let channel = 0; channel < 3; channel += 1) {
+        const top =
+          srcData[i00 + channel] * (1 - dx) +
+          srcData[i10 + channel] * dx;
+        const bottom =
+          srcData[i01 + channel] * (1 - dx) +
+          srcData[i11 + channel] * dx;
+        out.data[o + channel] = Math.round(
+          top * topWeight + bottom * bottomWeight,
+        );
+      }
       out.data[o + 3] = 255;
     }
   }
@@ -124,11 +131,25 @@ export function warpPerspective(
   return out;
 }
 
-/** Order arbitrary 4 points to TL, TR, BR, BL. */
+/** Order arbitrary 4 points clockwise, starting with the upper-left point. */
 export function orderCorners(points: Point[]): Point[] {
   if (points.length !== 4) return points;
-  const sorted = [...points].sort((a, b) => a.y - b.y);
-  const top = sorted.slice(0, 2).sort((a, b) => a.x - b.x);
-  const bottom = sorted.slice(2).sort((a, b) => a.x - b.x);
-  return [top[0], top[1], bottom[1], bottom[0]];
+  const center = points.reduce(
+    (sum, point) => ({ x: sum.x + point.x / 4, y: sum.y + point.y / 4 }),
+    { x: 0, y: 0 },
+  );
+  const clockwise = [...points].sort(
+    (a, b) =>
+      Math.atan2(a.y - center.y, a.x - center.x) -
+      Math.atan2(b.y - center.y, b.x - center.x),
+  );
+  const first = clockwise.reduce(
+    (bestIndex, point, index) =>
+      point.x + point.y <
+      clockwise[bestIndex].x + clockwise[bestIndex].y
+        ? index
+        : bestIndex,
+    0,
+  );
+  return [...clockwise.slice(first), ...clockwise.slice(0, first)];
 }

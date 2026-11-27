@@ -13,6 +13,10 @@ import { InvalidFilesAlert } from "@/components/capture/invalid-files-alert";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { PatientSessionNotice } from "@/components/capture/patient-session-notice";
 import { usePatientSession } from "@/components/session/patient-session-provider";
+import {
+  autoCropDocument,
+  type AutoCropResult,
+} from "@/lib/document-crop";
 import { IMPORT_ACCEPT, SCAN_ACCEPT } from "@/lib/document-selection";
 import type { DocumentSource, OnFilesSelected } from "@/types/documents";
 
@@ -32,35 +36,54 @@ export function StartPatientScreen({
   const router = useRouter();
   const scanInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
+  const addingFilesRef = useRef(false);
 
   const { addFiles, rejectedFileNames, clearRejectedFiles } =
     usePatientSession();
 
   const [scannerOpen, setScannerOpen] = useState(false);
+  const [preparingFiles, setPreparingFiles] = useState(false);
   const openScanPicker = () => setScannerOpen(true); // custom scanner
   const openImportPicker = () => importInputRef.current?.click();
 
   // Read files, add to session, then reset so re-picking fires again.
-  const handleAdd = (
+  const handleAdd = async (
     event: ChangeEvent<HTMLInputElement>,
     source: DocumentSource,
   ) => {
     const files = event.target.files ? Array.from(event.target.files) : null;
-    const { added } = addFiles(files, source, true);
     event.target.value = "";
+    if (!files?.length || addingFilesRef.current) return;
 
-    if (added.length > 0) {
-      // Existing integration boundary (first task): valid files + source.
-      onFilesSelected?.(added.map((doc) => doc.file), source);
-      router.push("/documents");
+    addingFilesRef.current = true;
+    setPreparingFiles(true);
+    try {
+      const results: AutoCropResult[] = [];
+      for (const file of files) {
+        results.push(await autoCropDocument(file));
+      }
+      const { added } = addFiles(
+        results.map((result) => result.file),
+        source,
+        true,
+      );
+
+      if (added.length > 0) {
+        // Existing integration boundary (first task): valid files + source.
+        onFilesSelected?.(added.map((doc) => doc.file), source);
+        router.push("/documents");
+      }
+    } finally {
+      addingFilesRef.current = false;
+      setPreparingFiles(false);
     }
   };
 
   if (scannerOpen) {
     return (
       <DocumentScanner
-        onAccepted={(file) => {
-          const { added } = addFiles([file], "camera", true);
+        onAccepted={(result) => {
+          const { added } = addFiles([result.file], "camera", true);
           if (added.length > 0) {
             onFilesSelected?.(added.map((doc) => doc.file), "camera");
             router.push("/documents");
@@ -105,6 +128,7 @@ export function StartPatientScreen({
           supportingText="Use your phone camera"
           icon={<Camera className="size-6" />}
           onClick={openScanPicker}
+          disabled={preparingFiles}
           recommended
         />
         <DocumentActionCard
@@ -112,8 +136,15 @@ export function StartPatientScreen({
           supportingText="Choose images or PDF files"
           icon={<Upload className="size-6" />}
           onClick={openImportPicker}
+          disabled={preparingFiles}
         />
       </div>
+
+      {preparingFiles && (
+        <p role="status" className="mt-4 text-center text-sm text-text-secondary">
+          Checking image edges…
+        </p>
+      )}
 
       <InvalidFilesAlert
         fileNames={rejectedFileNames}

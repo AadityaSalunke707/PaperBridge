@@ -221,9 +221,6 @@ export function ExtractionProcessing({
             <ArrowLeft aria-hidden="true" className="size-4" />
             Back to documents
           </Button>
-          <p className="mt-2 text-center text-sm text-text-secondary">
-            Processing may continue if you go back.
-          </p>
         </div>
       )}
 

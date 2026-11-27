@@ -310,9 +310,6 @@ function cropNoticeFor(results: AutoCropResult[]): string | null {
   if (images.some((result) => result.status === "failed")) {
     return "Some images could not be cropped, so their original files were kept.";
   }
-  if (images.some((result) => result.status === "not-detected")) {
-    return "Page corners were unclear for some images, so those original files were kept.";
-  }
   return null;
 }
 

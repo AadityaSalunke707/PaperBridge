@@ -34,3 +34,11 @@ You can check out [the Next.js GitHub repository](https://github.com/vercel/next
 The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+
+## Azure OpenAI OCR
+
+The OCR route uses the Azure OpenAI Responses API for image and PDF
+transcription. Copy `.env.example` to `.env.local` and set
+`AZURE_OPENAI_API_KEY` to the server-side key for the configured deployment.
+Keep the key out of source control and do not expose it through `NEXT_PUBLIC_*`
+variables.

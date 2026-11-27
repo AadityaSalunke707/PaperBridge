@@ -25,14 +25,16 @@ On iPhone, open over HTTPS (or localhost) so camera capture works.
 
 ```
 app/                 Routes, root layout, globals.css (design tokens)
-  page.tsx           Home = mobile start screen
-  layout.tsx         html/body, metadata, viewport (safe-area)
+  page.tsx           Home (/) = mobile start screen
+  documents/         /documents = mobile document-collection view
+  layout.tsx         html/body, metadata, viewport (safe-area), session provider
   globals.css        Tailwind + shadcn + PaperBridge semantic tokens
 
 components/
   brand/             PaperBridgeLogo
-  capture/           Patient-session UI (start screen, action card, ...)
-  ui/                shadcn/ui primitives (button, card, alert) — generated
+  capture/           Patient-session UI (start screen, document collection, ...)
+  session/           PatientSessionProvider + usePatientSession (shared memory state)
+  ui/                shadcn/ui primitives (button, card, alert, dialog) — generated
 
 hooks/               useDocumentSelection (local in-memory state)
 lib/                 document-selection helpers + utils (cn)
@@ -42,7 +44,7 @@ types/               Shared types (DocumentSource, SelectedDocument, ...)
 ## Conventions
 
 - **Client components only where needed** (`"use client"`); keep the rest server-rendered.
-- **Local React state**; no global store.
+- **Local React state + one small session context** (no global store, no Redux); documents survive navigation.
 - **Styling:** Tailwind classes + shadcn; semantic tokens in `globals.css`; no inline second styling system.
 - **Naming:** PascalCase components, kebab-case files, camelCase functions/vars, `SCREAMING_SNAKE` constants.
 - **Accessibility:** semantic elements, real `<button>`, visible focus, 48px targets, labels, no colour-only meaning, `prefers-reduced-motion`.
@@ -50,7 +52,7 @@ types/               Shared types (DocumentSource, SelectedDocument, ...)
 ## Data & integration boundaries
 
 - Selected documents are **in memory only**: never persisted (localStorage/IndexedDB), never uploaded, never logged, never sent to analytics.
-- Temporary `URL.createObjectURL` previews are revoked on removal/unmount.
+- Temporary `URL.createObjectURL`s are revoked when a document is removed or the session is cleared; never while a preview needs them.
 - **`onFilesSelected(files, source)`** (`source`: `"camera" | "import"`) is the integration boundary; it does not upload. `MAX_FILE_SIZE_BYTES` / `MAX_DOCUMENT_COUNT` are `null` pending backend agreement. Supported types (JPEG/PNG/PDF) are configuration.
 - **HEIC/iPhone:** support flagged as a backend integration requirement; files are never silently relabelled.
 - Clinical output formatting is kept separate from presentation; no clinical claims in UI.

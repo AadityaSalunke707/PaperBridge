@@ -3,22 +3,24 @@
 import { useRef } from "react";
 import type { ChangeEvent } from "react";
 
-import { Camera, CircleExclamationPoint, Upload, X } from "lucide-react";
+import { Camera, Upload } from "lucide-react";
+import { useRouter } from "next/navigation";
 
 import { PaperBridgeLogo } from "@/components/brand/paperbridge-logo";
 import { DocumentActionCard } from "@/components/capture/document-action-card";
+import { InvalidFilesAlert } from "@/components/capture/invalid-files-alert";
 import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { PatientSessionNotice } from "@/components/capture/patient-session-notice";
-import { SelectedDocumentsPreview } from "@/components/capture/selected-documents-preview";
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
-import { useDocumentSelection } from "@/hooks/use-document-selection";
-import { IMPORT_ACCEPT, SCAN_ACCEPT, SUPPORTED_TYPES_LABEL } from "@/lib/document-selection";
-import type { OnFilesSelected } from "@/types/documents";
+import { usePatientSession } from "@/components/session/patient-session-provider";
+import { IMPORT_ACCEPT, SCAN_ACCEPT } from "@/lib/document-selection";
+import type { DocumentSource, OnFilesSelected } from "@/types/documents";
 
 /**
  * Mobile start screen. One patient session; scan or import documents.
- * Selecting Scan or Import IS the start action. No OCR, upload, patient
- * matching, or approval here. Selected files are in memory only.
+ * Selecting Scan or Import IS the start action. After valid files are
+ * added it goes to the "Your documents" collection. No OCR, upload,
+ * patient matching, or approval. Files are in memory only. Design
+ * unchanged. Selected files append to the shared session.
  */
 export function StartPatientScreen({
   onFilesSelected,
@@ -26,32 +28,31 @@ export function StartPatientScreen({
   /** Integration boundary: called with (files, source). */
   onFilesSelected?: OnFilesSelected;
 }) {
+  const router = useRouter();
   const scanInputRef = useRef<HTMLInputElement>(null);
   const importInputRef = useRef<HTMLInputElement>(null);
 
-  const {
-    documents,
-    rejectedFileNames,
-    addFiles,
-    removeDocument,
-    clearRejectedFiles,
-  } = useDocumentSelection(onFilesSelected);
+  const { addFiles, rejectedFileNames, clearRejectedFiles } =
+    usePatientSession();
 
   const openScanPicker = () => scanInputRef.current?.click();
   const openImportPicker = () => importInputRef.current?.click();
 
-  // Read files, then reset so picking the same file again still fires.
-  const handleScanChange = (event: ChangeEvent<HTMLInputElement>) => {
-    addFiles(filesFrom(event), "camera");
+  // Read files, add to session, then reset so re-picking fires again.
+  const handleAdd = (
+    event: ChangeEvent<HTMLInputElement>,
+    source: DocumentSource,
+  ) => {
+    const files = event.target.files ? Array.from(event.target.files) : null;
+    const { added } = addFiles(files, source);
     event.target.value = "";
-  };
 
-  const handleImportChange = (event: ChangeEvent<HTMLInputElement>) => {
-    addFiles(filesFrom(event), "import");
-    event.target.value = "";
+    if (added.length > 0) {
+      // Existing integration boundary (first task): valid files + source.
+      onFilesSelected?.(added.map((doc) => doc.file), source);
+      router.push("/documents");
+    }
   };
-
-  const hasDocuments = documents.length > 0;
 
   return (
     <MobilePageShell>
@@ -80,68 +81,29 @@ export function StartPatientScreen({
         </p>
       </section>
 
-      {!hasDocuments && (
-        <div className="mt-6 flex flex-col gap-3">
-          <DocumentActionCard
-            title="Scan a document"
-            supportingText="Use your phone camera"
-            icon={<Camera className="size-6" />}
-            onClick={openScanPicker}
-            recommended
-          />
-          <DocumentActionCard
-            title="Import documents"
-            supportingText="Choose images or PDF files"
-            icon={<Upload className="size-6" />}
-            onClick={openImportPicker}
-          />
-        </div>
-      )}
+      <div className="mt-6 flex flex-col gap-3">
+        <DocumentActionCard
+          title="Scan a document"
+          supportingText="Use your phone camera"
+          icon={<Camera className="size-6" />}
+          onClick={openScanPicker}
+          recommended
+        />
+        <DocumentActionCard
+          title="Import documents"
+          supportingText="Choose images or PDF files"
+          icon={<Upload className="size-6" />}
+          onClick={openImportPicker}
+        />
+      </div>
 
-      {rejectedFileNames.length > 0 && (
-        <Alert
-          role="alert"
-          className="mt-4 rounded-xl border-warning-border bg-warning-background text-warning-text"
-        >
-          <CircleExclamationPoint aria-hidden="true" className="size-5" />
-          <AlertTitle className="text-warning-text">
-            Some files weren&rsquo;t added
-          </AlertTitle>
-          <AlertDescription className="text-warning-text">
-            <span className="block">
-              Supported formats are {SUPPORTED_TYPES_LABEL}. Unsupported files
-              were skipped; valid files were kept.
-            </span>
-            <ul className="mt-2 list-disc space-y-1 pl-5">
-              {rejectedFileNames.map((name, index) => (
-                <li key={`${name}-${index}`} className="break-words">
-                  {name}
-                </li>
-              ))}
-            </ul>
-            <button
-              type="button"
-              onClick={clearRejectedFiles}
-              className="mt-2 inline-flex min-h-12 items-center gap-1 rounded-lg px-2 text-sm font-medium underline underline-offset-2 hover:bg-warning-border/30 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring"
-            >
-              <X aria-hidden="true" className="size-4" />
-              Dismiss
-            </button>
-          </AlertDescription>
-        </Alert>
-      )}
+      <InvalidFilesAlert
+        fileNames={rejectedFileNames}
+        onDismiss={clearRejectedFiles}
+        className="mt-4"
+      />
 
       <PatientSessionNotice className="mt-6" />
-
-      {hasDocuments && (
-        <SelectedDocumentsPreview
-          documents={documents}
-          onRemove={removeDocument}
-          onAddScan={openScanPicker}
-          onAddImport={openImportPicker}
-          className="mt-6"
-        />
-      )}
 
       <p className="mt-4 text-center text-sm leading-relaxed text-text-secondary">
         You stay in control. Review and approve before copying.
@@ -156,7 +118,7 @@ export function StartPatientScreen({
         aria-label="Take a photo of a document"
         className="sr-only"
         tabIndex={-1}
-        onChange={handleScanChange}
+        onChange={(event) => handleAdd(event, "camera")}
       />
       <input
         ref={importInputRef}
@@ -166,12 +128,8 @@ export function StartPatientScreen({
         aria-label="Import documents: images or PDF files"
         className="sr-only"
         tabIndex={-1}
-        onChange={handleImportChange}
+        onChange={(event) => handleAdd(event, "import")}
       />
     </MobilePageShell>
   );
-}
-
-function filesFrom(event: ChangeEvent<HTMLInputElement>): File[] | null {
-  return event.target.files ? Array.from(event.target.files) : null;
 }

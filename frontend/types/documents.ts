@@ -3,7 +3,7 @@
  * persisted, uploaded, or logged. Backend upload is a later step.
  */
 
-/** Where a document came from. */
+/** Where a document came from. Displayed as Camera / Imported. */
 export type DocumentSource = "camera" | "import";
 
 /** A document selected on this device. */
@@ -18,7 +18,7 @@ export type SelectedDocument = {
   mimeType: string;
   /** camera | import */
   source: DocumentSource;
-  /** Temporary object URL for image previews; revoked on removal/unmount. */
+  /** Temporary object URL; revoked on removal/clear/unmount. */
   previewUrl?: string;
 };
 

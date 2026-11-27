@@ -83,14 +83,13 @@ export function partitionSupportedFiles(files: File[]): {
   return { supported, unsupported };
 }
 
-/** Whether a file can be previewed as an image with an object URL. */
-export function isPreviewableImage(file: File): boolean {
-  const mimeType = file.type.toLowerCase();
+/** Whether a document is an image (vs a PDF) for inline preview. */
+export function isImageDocument(mimeType: string, name: string): boolean {
+  const type = mimeType.toLowerCase();
+  if (PREVIEW_IMAGE_MIME_TYPES.includes(type)) return true;
 
-  if (PREVIEW_IMAGE_MIME_TYPES.includes(mimeType)) return true;
-
-  const typeUnknown = mimeType === "" || mimeType === "application/octet-stream";
-  return typeUnknown && PREVIEW_IMAGE_EXTENSIONS.includes(extensionOf(file.name));
+  const typeUnknown = type === "" || type === "application/octet-stream";
+  return typeUnknown && PREVIEW_IMAGE_EXTENSIONS.includes(extensionOf(name));
 }
 
 /** Stable unique id (not array position). */
@@ -101,7 +100,7 @@ export function createDocumentId(): string {
   return `doc-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
-/** Build a SelectedDocument; creates a temporary object URL for image previews. */
+/** Build a SelectedDocument; creates a temporary object URL. */
 export function toSelectedDocument(
   file: File,
   source: DocumentSource,
@@ -112,7 +111,7 @@ export function toSelectedDocument(
     name: file.name || "Untitled document",
     mimeType: file.type,
     source,
-    previewUrl: isPreviewableImage(file) ? URL.createObjectURL(file) : undefined,
+    previewUrl: URL.createObjectURL(file),
   };
 }
 

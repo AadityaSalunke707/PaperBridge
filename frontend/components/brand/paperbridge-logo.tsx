@@ -1,50 +1,34 @@
+import Image from "next/image";
+import Link from "next/link";
+
+import logoImage from "@/app/assets/logo.png";
 import { cn } from "@/lib/utils";
 
 /**
- * Small folded-paper / bridge-inspired mark (spec §10). Purely
- * decorative — hidden from assistive technology because the
- * PaperBridge wordmark sits next to it.
+ * PaperBridge brand logo. Uses the supplied asset
+ * (`frontend/app/assets/logo.png`; see note re `frontend/assets/`).
+ * Clicking the logo goes home (`/`). Keep `href` consistent with
+ * whether a wordmark sits beside it.
  */
 export function PaperBridgeLogo({ className }: { className?: string }) {
   return (
-    <svg
-      viewBox="0 0 32 32"
-      width="28"
-      height="28"
-      aria-hidden="true"
-      focusable="false"
-      className={cn("shrink-0", className)}
+    <Link
+      href="/"
+      aria-label="PaperBridge — home"
+      className={cn(
+        "inline-flex min-h-12 min-w-12 shrink-0 items-center justify-center rounded-xl",
+        "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-offset-2 focus-visible:ring-offset-background",
+        className,
+      )}
     >
-      <rect width="32" height="32" rx="9" fill="var(--primary-soft, #EEECFF)" />
-      {/* folded paper sheet */}
-      <path
-        d="M9 7.5h9.5L22.5 12v11.5a1.5 1.5 0 0 1-1.5 1.5H9A1.5 1.5 0 0 1 7.5 23.5V9A1.5 1.5 0 0 1 9 7.5Z"
-        fill="var(--surface, #FFFFFF)"
-        stroke="var(--primary, #5853D9)"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
+      <Image
+        src={logoImage}
+        alt="PaperBridge"
+        width={28}
+        height={28}
+        priority
+        className="size-7"
       />
-      <path
-        d="M18.5 7.5v3.4a1 1 0 0 0 1 1h3.4"
-        fill="var(--primary-soft, #EEECFF)"
-        stroke="var(--primary, #5853D9)"
-        strokeWidth="1.4"
-        strokeLinejoin="round"
-      />
-      {/* bridge arch */}
-      <path
-        d="M11 21.5c0-2.2 1.8-3.5 3.5-3.5s3.5 1.3 3.5 3.5"
-        fill="none"
-        stroke="var(--primary, #5853D9)"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-      <path
-        d="M11 21.5h7"
-        stroke="var(--primary, #5853D9)"
-        strokeWidth="1.4"
-        strokeLinecap="round"
-      />
-    </svg>
+    </Link>
   );
 }

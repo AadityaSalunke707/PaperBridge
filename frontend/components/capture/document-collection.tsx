@@ -82,10 +82,12 @@ export function DocumentCollection() {
   const preparingFilesRef = useRef(false);
   const extractingRef = useRef(false);
 
+  // With Cache Components this page is hidden (Activity), not unmounted, when
+  // navigating to /extracting. Effects re-run when it becomes visible again,
+  // so always release the navigation lock here; otherwise a second
+  // "Extract info" tap is ignored.
   useEffect(() => {
-    if (pathname !== "/documents") {
-      extractingRef.current = false;
-    }
+    extractingRef.current = false;
   }, [pathname]);
 
   const openScanPicker = () => setScannerOpen(true); // custom scanner
@@ -160,6 +162,13 @@ export function DocumentCollection() {
   }, [clearUndoTimer, revokeDocument]);
 
   const count = documents.length;
+
+  // New session: drop notices/preview left over from the previous patient
+  // (adjusting state during render, per React's "derive state" pattern).
+  if (count === 0 && (cropNotice !== null || previewId !== null)) {
+    setCropNotice(null);
+    setPreviewId(null);
+  }
 
   // Prevent a cached documents route from keeping its navigation lock.
   const startExtraction = () => {

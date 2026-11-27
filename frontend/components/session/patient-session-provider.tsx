@@ -1,6 +1,7 @@
 "use client";
 
 import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { usePathname } from "next/navigation";
 
 import { useDocumentSelection } from "@/hooks/use-document-selection";
 import { formatFinalText, type ApprovalSnapshot } from "@/lib/approval-output";
@@ -23,6 +24,10 @@ export type PatientSessionValue = ReturnType<typeof useDocumentSelection> & {
   updateDraft: (draft: ReviewDraft) => void;
   setConfirmed: (checked: boolean) => void;
   clearApproval: () => void;
+  /** Finish: wipes documents, results and approval immediately. */
+  endSession: () => void;
+  /** True between Finish and arriving back on the start page. */
+  sessionEnding: boolean;
   approve: () => boolean;
 };
 
@@ -36,6 +41,21 @@ const PatientSessionContext = createContext<PatientSessionValue | null>(null);
 export function PatientSessionProvider({ children }: { children: ReactNode }) {
   const session = useDocumentSelection();
   const [state, setState] = useState<ClinicalState | null>(null);
+  const pathname = usePathname();
+  // True from "Finish session" until we are back on the start page. Lets the
+  // empty-session screens stay blank during the hand-off instead of flashing.
+  const [sessionEnding, setSessionEnding] = useState(false);
+  const [lastPathname, setLastPathname] = useState(pathname);
+  if (pathname !== lastPathname) {
+    setLastPathname(pathname);
+    if (pathname === "/" && sessionEnding) setSessionEnding(false);
+  }
+  const { clearSession: clearDocuments } = session;
+  const endSession = useCallback(() => {
+    clearDocuments(); // wipe files + revoke object URLs right away
+    setState(null); // wipe extraction results, draft and approval
+    setSessionEnding(true);
+  }, [clearDocuments]);
   const documentKey = session.documents.map((doc) => doc.id).join("|");
   // Never expose results belonging to an earlier set of source documents.
   const clinical = state?.documentKey === documentKey ? state : null;
@@ -72,7 +92,7 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
     return true;
   }, [clinical]);
   const value = useMemo<PatientSessionValue>(() => ({
-    ...session, clinical, setExtraction, updateDraft, setConfirmed, clearApproval, approve,
+    ...session, clinical, setExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding,
     addFiles: (files, source, newPatient) => {
       const result = session.addFiles(files, source, newPatient);
       if (result.added.length) invalidateDocuments();
@@ -85,7 +105,7 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
     },
     restoreDocument: (doc) => { session.restoreDocument(doc); invalidateDocuments(); },
     clearSession: () => { session.clearSession(); invalidateDocuments(); },
-  }), [session, clinical, setExtraction, updateDraft, setConfirmed, clearApproval, approve, invalidateDocuments]);
+  }), [session, clinical, setExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding, invalidateDocuments]);
 
   return (
     <PatientSessionContext.Provider value={value}>

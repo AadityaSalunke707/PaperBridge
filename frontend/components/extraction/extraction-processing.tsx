@@ -38,7 +38,7 @@ export function ExtractionProcessing({
   onComplete?: (response: ExtractionResponse) => void;
 }) {
   const router = useRouter();
-  const { documents, clinical, setExtraction } = usePatientSession();
+  const { documents, clinical, setExtraction, sessionEnding } = usePatientSession();
 
   const defaultAdapter = useMemo(() => createBackendExtractionAdapter(), []);
   const resolvedAdapter: ExtractionAdapter = adapter ?? defaultAdapter;
@@ -183,6 +183,7 @@ export function ExtractionProcessing({
   }
 
   if (documents.length === 0) {
+    if (sessionEnding) return null; // Finish session: heading back to the start page
     return <MobilePageShell><header className="flex items-center gap-3"><PaperBridgeLogo /><span className="text-xl font-semibold">PaperBridge</span></header><h1 className="mt-8 text-2xl font-bold">Session unavailable</h1><p className="mt-3 text-base">This temporary session is no longer available. Start a new patient session.</p><Button className="mt-6 min-h-12" onClick={() => router.replace("/")}>Go to start</Button></MobilePageShell>;
   }
 

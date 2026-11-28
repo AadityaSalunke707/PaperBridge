@@ -7,7 +7,8 @@ import { useDocumentSelection } from "@/hooks/use-document-selection";
 import { formatFinalText, type ApprovalSnapshot } from "@/lib/approval-output";
 import type { ExtractionAdapter, ExtractionProgress, ExtractionResponse } from "@/lib/extraction-adapter";
 import { toExtractionResultsView } from "@/lib/extraction-results";
-import { toReviewDraft, type ReviewDraft } from "@/lib/review-draft";
+import { analyzePatientScope } from "@/lib/patient-identity";
+import { draftForPatientGroup, toReviewDraft, type ReviewDraft } from "@/lib/review-draft";
 
 /** Shared in-memory patient session (no persistence). */
 type ClinicalState = {
@@ -17,6 +18,8 @@ type ClinicalState = {
   revision: number;
   confirmed: boolean;
   approval: ApprovalSnapshot | null;
+  groupApprovals: Record<string, ApprovalSnapshot>;
+  groupConfirmed: Record<string, boolean>;
 };
 type ExtractionAttempt = {
   documentKey: string;
@@ -30,7 +33,9 @@ export type PatientSessionValue = ReturnType<typeof useDocumentSelection> & {
   setExtraction: (response: ExtractionResponse) => void;
   extractionAttempt: ExtractionAttempt | null;
   startExtraction: (adapter: ExtractionAdapter, onComplete?: (response: ExtractionResponse) => void, retry?: boolean) => void;
-  updateDraft: (draft: ReviewDraft) => void;
+  updateDraft: (draft: ReviewDraft, groupKey?: string) => void;
+  setGroupConfirmed: (groupKey: string, checked: boolean) => void;
+  approveGroup: (groupKey: string) => boolean;
   setConfirmed: (checked: boolean) => void;
   clearApproval: () => void;
   /** Finish: wipes documents, results and approval immediately. */
@@ -84,6 +89,7 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
       setState((current) => ({
         documentKey, response, draft: toReviewDraft(view), revision: (current?.revision ?? 0) + 1,
         confirmed: false, approval: null,
+        groupApprovals: {}, groupConfirmed: {},
       }));
     } catch {
       setState(null);
@@ -127,11 +133,35 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
       setAttempt({ ...current });
     });
   }, [documentKey, session.documents, setExtraction]);
-  const updateDraft = useCallback((draft: ReviewDraft) => {
+  const updateDraft = useCallback((draft: ReviewDraft, groupKey?: string) => {
     setState((current) => current && current.documentKey === documentKey
-      ? { ...current, draft, revision: current.revision + 1, confirmed: false, approval: null }
+      ? { ...current, draft, revision: current.revision + 1, confirmed: false, approval: null,
+        groupConfirmed: groupKey ? { ...current.groupConfirmed, [groupKey]: false } : {},
+        groupApprovals: groupKey
+          ? Object.fromEntries(Object.entries(current.groupApprovals).filter(([key]) => key !== groupKey))
+          : {} }
       : current);
   }, [documentKey]);
+  const setGroupConfirmed = useCallback((key: string, checked: boolean) => {
+    setState((current) => current && current.documentKey === documentKey
+      ? { ...current, groupConfirmed: { ...current.groupConfirmed, [key]: checked } } : current);
+  }, [documentKey]);
+  const approveGroup = useCallback((key: string) => {
+    if (!clinical?.groupConfirmed[key]) return false;
+    const identity = toExtractionResultsView(clinical.response, session.documents).identity.documents;
+    const scope = analyzePatientScope(identity);
+    if (!scope.groups.some((group) => group.key === key)) return false;
+    const ids = scope.groups.find((group) => group.key === key)?.documentIds ?? [];
+    if (!ids.length) return false;
+    const text = formatFinalText(draftForPatientGroup(clinical.draft, key, ids));
+    if (!text.combinedText) return false;
+    const snapshot: ApprovalSnapshot = Object.freeze({
+      ...text, revision: clinical.revision, approvedAt: new Date().toISOString(),
+    });
+    setState((current) => current === clinical
+      ? { ...current, groupApprovals: { ...current.groupApprovals, [key]: snapshot } } : current);
+    return true;
+  }, [clinical, session.documents]);
   const setConfirmed = useCallback((confirmed: boolean) => {
     setState((current) => current && current.documentKey === documentKey ? { ...current, confirmed } : current);
   }, [documentKey]);
@@ -141,15 +171,18 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
   }, [documentKey]);
   const approve = useCallback(() => {
     if (!clinical?.confirmed || !formatFinalText(clinical.draft).combinedText.trim()) return false;
+    const scope = analyzePatientScope(toExtractionResultsView(clinical.response, session.documents).identity.documents);
+    if (scope.needsChoice || scope.unreadDocumentIds.length) return false; // legacy global flow cannot mix groups
     const snapshot: ApprovalSnapshot = Object.freeze({
       ...formatFinalText(clinical.draft), revision: clinical.revision, approvedAt: new Date().toISOString(),
     });
     setState((current) => current === clinical ? { ...current, approval: snapshot } : current);
     return true;
-  }, [clinical]);
+  }, [clinical, session.documents]);
   const value = useMemo<PatientSessionValue>(() => ({
     ...session, clinical, setExtraction, extractionAttempt: attempt?.documentKey === documentKey ? attempt : null,
-    startExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding,
+    startExtraction, updateDraft, setGroupConfirmed, approveGroup,
+    setConfirmed, clearApproval, approve, endSession, sessionEnding,
     addFiles: (files, source, newPatient) => {
       const result = session.addFiles(files, source, newPatient);
       if (result.added.length) invalidateDocuments();
@@ -162,7 +195,7 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
     },
     restoreDocument: (doc) => { session.restoreDocument(doc); invalidateDocuments(); },
     clearSession: () => { session.clearSession(); invalidateDocuments(); },
-  }), [session, clinical, attempt, documentKey, setExtraction, startExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding, invalidateDocuments]);
+  }), [session, clinical, attempt, documentKey, setExtraction, startExtraction, updateDraft, setGroupConfirmed, approveGroup, setConfirmed, clearApproval, approve, endSession, sessionEnding, invalidateDocuments]);
 
   return (
     <PatientSessionContext.Provider value={value}>

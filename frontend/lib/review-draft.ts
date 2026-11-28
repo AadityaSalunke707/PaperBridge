@@ -10,6 +10,8 @@ export type SourceReference = {
   documentName?: string;
   documentDate?: string;
   page?: number;
+  /** Group selected when a clinician manually added this entry. */
+  patientGroupKey?: string;
 };
 
 export type DiagnosisStatus = "" | "confirmed" | "suspected" | "historical" | "ruled-out" | "other";
@@ -56,6 +58,20 @@ export type ReviewDraft = {
   diagnoses: DiagnosisDraft[];
   medications: MedicationDraft[];
 };
+
+/** A patient summary only includes explicitly assigned documents and manual entries. */
+export function draftForPatientGroup(draft: ReviewDraft, groupKey: string, documentIds: readonly string[]): ReviewDraft {
+  const ids = new Set(documentIds);
+  const belongs = (item: DiagnosisDraft | MedicationDraft) =>
+    item.origin === "manual"
+      ? item.source.patientGroupKey === groupKey &&
+        (!item.source.documentId || ids.has(item.source.documentId))
+      : Boolean(item.source.documentId && ids.has(item.source.documentId));
+  return {
+    diagnoses: draft.diagnoses.filter(belongs),
+    medications: draft.medications.filter(belongs),
+  };
+}
 
 export function toReviewDraft(view: ExtractionResultsView): ReviewDraft {
   return {

@@ -53,6 +53,8 @@ export type ExtractionWarning = {
 
 export type DiagnosisItem = {
   id: string;
+  /** Original full wording, including any uncertainty. */
+  text: string;
   /** Concise diagnosis name for the card title. */
   description: string;
   diagnosedAt: string | null;
@@ -287,9 +289,12 @@ export function toExtractionResultsView(
 
     if (!body) return;
 
+    // Extraction/schema follow-up: allergy statements may arrive as diagnoses.
+    // Keep backend classification intact; never reclassify by frontend keywords.
     body.diagnoses.forEach((e: DiagnosisEntry, i: number) => {
       diagnoses.push({
         id: `${sourceDocumentId ?? docIndex}-diagnosis-${i}`,
+        text: e.text,
         description: e.name?.trim() ?? "",
         diagnosedAt: e.diagnosedAt,
         status: e.status,

@@ -282,6 +282,11 @@ export function DiagnosisEditor({
       <StatusField label="Diagnosis status" status={draft.status} text={draft.statusText} options={diagnosisStatuses} onStatus={(next) => update("status", next)} onText={(text) => update("statusText", text)} />
       <InputField label="Severity" text={draft.severity} onChange={(text) => update("severity", text)} />
       <InputField label="ICD code" text={draft.icdCode} onChange={(text) => update("icdCode", text)} />
+      {draft.original?.text && (
+        <div className="break-words rounded-xl bg-surface-subtle p-3 text-sm leading-relaxed text-text-secondary">
+          <p>Original wording: {draft.original.text}</p>
+        </div>
+      )}
     </ReviewEditorShell>
   );
 }

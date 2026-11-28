@@ -1,11 +1,11 @@
 "use client";
 
-import { createContext, useCallback, useContext, useMemo, useState, type ReactNode } from "react";
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from "react";
 import { usePathname } from "next/navigation";
 
 import { useDocumentSelection } from "@/hooks/use-document-selection";
 import { formatFinalText, type ApprovalSnapshot } from "@/lib/approval-output";
-import type { ExtractionResponse } from "@/lib/extraction-adapter";
+import type { ExtractionAdapter, ExtractionProgress, ExtractionResponse } from "@/lib/extraction-adapter";
 import { toExtractionResultsView } from "@/lib/extraction-results";
 import { toReviewDraft, type ReviewDraft } from "@/lib/review-draft";
 
@@ -18,9 +18,18 @@ type ClinicalState = {
   confirmed: boolean;
   approval: ApprovalSnapshot | null;
 };
+type ExtractionAttempt = {
+  documentKey: string;
+  phase: "processing" | "error";
+  progress: ExtractionProgress[] | null;
+  message: string;
+  id: number;
+};
 export type PatientSessionValue = ReturnType<typeof useDocumentSelection> & {
   clinical: ClinicalState | null;
   setExtraction: (response: ExtractionResponse) => void;
+  extractionAttempt: ExtractionAttempt | null;
+  startExtraction: (adapter: ExtractionAdapter, onComplete?: (response: ExtractionResponse) => void, retry?: boolean) => void;
   updateDraft: (draft: ReviewDraft) => void;
   setConfirmed: (checked: boolean) => void;
   clearApproval: () => void;
@@ -41,6 +50,9 @@ const PatientSessionContext = createContext<PatientSessionValue | null>(null);
 export function PatientSessionProvider({ children }: { children: ReactNode }) {
   const session = useDocumentSelection();
   const [state, setState] = useState<ClinicalState | null>(null);
+  const [attempt, setAttempt] = useState<ExtractionAttempt | null>(null);
+  const attemptRef = useRef<ExtractionAttempt | null>(null);
+  const attemptIdRef = useRef(0);
   const pathname = usePathname();
   // True from "Finish session" until we are back on the start page. Lets the
   // empty-session screens stay blank during the hand-off instead of flashing.
@@ -52,6 +64,8 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
   }
   const { clearSession: clearDocuments } = session;
   const endSession = useCallback(() => {
+    attemptRef.current = null;
+    setAttempt(null);
     clearDocuments(); // wipe files + revoke object URLs right away
     setState(null); // wipe extraction results, draft and approval
     setSessionEnding(true);
@@ -59,7 +73,11 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
   const documentKey = session.documents.map((doc) => doc.id).join("|");
   // Never expose results belonging to an earlier set of source documents.
   const clinical = state?.documentKey === documentKey ? state : null;
-  const invalidateDocuments = useCallback(() => setState(null), []);
+  const invalidateDocuments = useCallback(() => {
+    attemptRef.current = null;
+    setAttempt(null);
+    setState(null);
+  }, []);
   const setExtraction = useCallback((response: ExtractionResponse) => {
     try {
       const view = toExtractionResultsView(response, session.documents);
@@ -71,6 +89,44 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
       setState(null);
     }
   }, [documentKey, session.documents]);
+  const startExtraction = useCallback((
+    adapter: ExtractionAdapter,
+    onComplete?: (response: ExtractionResponse) => void,
+    retry = false,
+  ) => {
+    if (!session.documents.length || (attemptRef.current?.documentKey === documentKey &&
+      (attemptRef.current.phase === "processing" || !retry))) return;
+    const current: ExtractionAttempt = {
+      documentKey, phase: "processing", progress: null,
+      message: "We couldn’t process your documents.", id: ++attemptIdRef.current,
+    };
+    attemptRef.current = current;
+    setAttempt(current);
+    void adapter.extract(session.documents, (progress) => {
+      if (attemptRef.current !== current) return;
+      const previous = current.progress ?? session.documents.map((doc, index) => ({
+        documentId: doc.id, documentName: doc.name, index: index + 1,
+        total: session.documents.length, status: "queued" as const,
+      }));
+      current.progress = previous.map((item) => item.documentId === progress.documentId ? progress : item);
+      setAttempt({ ...current });
+    }).then((outcome) => {
+      if (attemptRef.current !== current) return;
+      if (outcome.status === "success") {
+        onComplete?.(outcome.response);
+        setExtraction(outcome.response);
+      } else {
+        current.phase = "error";
+        current.message = outcome.message;
+        setAttempt({ ...current });
+      }
+    }).catch(() => {
+      if (attemptRef.current !== current) return;
+      current.phase = "error";
+      current.message = "Could not contact the extraction service. Try again.";
+      setAttempt({ ...current });
+    });
+  }, [documentKey, session.documents, setExtraction]);
   const updateDraft = useCallback((draft: ReviewDraft) => {
     setState((current) => current && current.documentKey === documentKey
       ? { ...current, draft, revision: current.revision + 1, confirmed: false, approval: null }
@@ -92,7 +148,8 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
     return true;
   }, [clinical]);
   const value = useMemo<PatientSessionValue>(() => ({
-    ...session, clinical, setExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding,
+    ...session, clinical, setExtraction, extractionAttempt: attempt?.documentKey === documentKey ? attempt : null,
+    startExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding,
     addFiles: (files, source, newPatient) => {
       const result = session.addFiles(files, source, newPatient);
       if (result.added.length) invalidateDocuments();
@@ -105,7 +162,7 @@ export function PatientSessionProvider({ children }: { children: ReactNode }) {
     },
     restoreDocument: (doc) => { session.restoreDocument(doc); invalidateDocuments(); },
     clearSession: () => { session.clearSession(); invalidateDocuments(); },
-  }), [session, clinical, setExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding, invalidateDocuments]);
+  }), [session, clinical, attempt, documentKey, setExtraction, startExtraction, updateDraft, setConfirmed, clearApproval, approve, endSession, sessionEnding, invalidateDocuments]);
 
   return (
     <PatientSessionContext.Provider value={value}>

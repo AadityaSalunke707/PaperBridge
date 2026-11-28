@@ -9,7 +9,7 @@ import { MobilePageShell } from "@/components/capture/mobile-page-shell";
 import { SourcePreview } from "@/components/extraction/source-preview";
 import { usePatientSession } from "@/components/session/patient-session-provider";
 import { Button } from "@/components/ui/button";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogTrigger } from "@/components/ui/dialog";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import type { DocumentSummary } from "@/lib/extraction-results";
 
 export function ApprovalFlow({
@@ -22,11 +22,11 @@ export function ApprovalFlow({
   onClosePreview: () => void;
 }) {
   const router = useRouter();
-  const { clinical, clearApproval, clearSession } = usePatientSession();
+  const { clinical, clearApproval, endSession } = usePatientSession();
   const [documentsOpen, setDocumentsOpen] = useState(false);
-  const [confirmOpen, setConfirmOpen] = useState(false);
   const [feedback, setFeedback] = useState("");
   const [fallback, setFallback] = useState("");
+  const [copied, setCopied] = useState(false);
   const approved = clinical && clinical.approval?.revision === clinical.revision ? clinical.approval : null;
 
   const copy = async (value: string, message: string) => {
@@ -40,14 +40,14 @@ export function ApprovalFlow({
     try {
       await navigator.clipboard.writeText(value);
       setFeedback(message);
+      setCopied(true);
     } catch {
       setFallback(value);
       setFeedback("Clipboard access failed. Select and copy the text below.");
     }
   };
   const finish = () => {
-    setConfirmOpen(false);
-    clearSession();
+    endSession(); // cleared once we are back on the start page
     router.replace("/");
   };
   const showDocuments = () => { setDocumentsOpen(true); };
@@ -76,9 +76,10 @@ export function ApprovalFlow({
           <Button type="button" className="mt-6 min-h-12 w-full rounded-xl" onClick={() => copy(approved.combinedText, "Approved text copied.")}><ClipboardCopy className="size-5" aria-hidden="true" />Copy all</Button>
           <p role="status" aria-live="polite" className="mt-3 text-base text-text-secondary">{feedback}</p>
           {fallback && <div className="mt-3"><label htmlFor="copy-fallback" className="text-base font-medium">Select text to copy manually</label><textarea id="copy-fallback" readOnly value={fallback} onFocus={(event) => event.target.select()} className="mt-2 min-h-40 w-full rounded-xl border border-border bg-surface p-3 text-base whitespace-pre-wrap [overflow-wrap:anywhere]" /></div>}
-          <Button type="button" variant="outline" className="mt-6 min-h-12 w-full rounded-xl" onClick={() => { clearApproval(); onReview(); }}>Edit and review again</Button>
+          <Button type="button" variant={copied ? "default" : "outline"} className="mt-6 min-h-12 w-full rounded-xl" onClick={finish}>Finish session</Button>
+          <p className="mt-2 text-sm text-text-secondary">Returns to the start for the next patient. Copied text stays on this device’s clipboard until you replace it.</p>
+          <Button type="button" variant="outline" className="mt-3 min-h-12 w-full rounded-xl" onClick={() => { clearApproval(); onReview(); }}>Edit and review again</Button>
           <p className="mt-2 text-sm text-text-secondary">Editing requires a new approval.</p>
-          <ConfirmSession open={confirmOpen} onOpenChange={setConfirmOpen} onConfirm={finish} label="Finish session" />
         </>
       )}
 
@@ -102,13 +103,3 @@ function CopySection({ title, text, onCopy }: { title: string; text: string; onC
   return <section className="mt-5 min-w-0 rounded-2xl border border-border bg-surface p-4"><h2 className="text-lg font-semibold">{title}</h2><p className="mt-3 whitespace-pre-wrap [overflow-wrap:anywhere] text-base leading-relaxed">{text || "No information selected for this section."}</p>{text && <Button type="button" variant="outline" className="mt-4 min-h-12 rounded-xl" onClick={onCopy}><ClipboardCopy className="size-4" aria-hidden="true" />Copy {title.toLowerCase()}</Button>}</section>;
 }
 
-function ConfirmSession({ open, onOpenChange, onConfirm, label }: { open: boolean; onOpenChange: (open: boolean) => void; onConfirm: () => void; label: string }) {
-  return <Dialog open={open} onOpenChange={onOpenChange}>
-    <DialogTrigger render={<Button type="button" variant="outline" className="min-h-12 w-full rounded-xl" />}>{label}</DialogTrigger>
-    <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl">
-      <DialogHeader><DialogTitle className="pr-11 text-lg">{label}?</DialogTitle></DialogHeader>
-      <p className="text-base leading-relaxed">This clears the current temporary session on this device. Text already copied to the clipboard is not cleared automatically.</p>
-      <div className="flex flex-col gap-2"><Button type="button" variant="outline" className="min-h-12" onClick={() => onOpenChange(false)}>Keep session</Button><Button type="button" className="min-h-12" onClick={onConfirm}>{label}</Button></div>
-    </DialogContent>
-  </Dialog>;
-}

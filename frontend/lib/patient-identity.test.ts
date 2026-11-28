@@ -2,7 +2,9 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
+  analyzePatientScope,
   comparePatientNames,
+  documentsOutsidePatient,
   extractPatientName,
   type PatientIdentityDocument,
 } from "./patient-identity";
@@ -109,6 +111,66 @@ test("flags missing names as unverified", () => {
 
   assert.equal(comparison.status, "unverified");
   assert.match(comparison.note, /unverified/);
+});
+
+test("the patient with the most documents is the main patient; the others are flagged", () => {
+  const scope = analyzePatientScope([
+    identityDocument("d1", "a.pdf", "Walter Brunnhuber"),
+    identityDocument("d2", "b.pdf", "Brunnhuber, Walter"),
+    identityDocument("d3", "c.pdf", "Anton Sedlmair"),
+  ]);
+
+  assert.equal(scope.needsChoice, true);
+  assert.equal(scope.mainName, "Walter Brunnhuber");
+  assert.deepEqual(scope.flaggedDocumentIds, ["d3"]);
+  assert.deepEqual(scope.groups.map((g) => g.documentIds), [["d1", "d2"], ["d3"]]);
+});
+
+test("a tie has no main patient and flags every document that has a name", () => {
+  const scope = analyzePatientScope([
+    identityDocument("d1", "a.pdf", "Walter Brunnhuber"),
+    identityDocument("d2", "b.pdf", "Anton Sedlmair"),
+  ]);
+
+  assert.equal(scope.needsChoice, true);
+  assert.equal(scope.mainName, null);
+  assert.deepEqual(scope.flaggedDocumentIds, ["d1", "d2"]);
+});
+
+test("one patient, one document, or agreeing names need no choice", () => {
+  assert.equal(analyzePatientScope([]).needsChoice, false);
+  assert.equal(analyzePatientScope([identityDocument("d1", "a.pdf", "Erika Mustermann")]).needsChoice, false);
+  const agree = analyzePatientScope([
+    identityDocument("d1", "a.pdf", "Erika Mustermann"),
+    identityDocument("d2", "b.pdf", "Mustermann, Erika"),
+  ]);
+  assert.equal(agree.needsChoice, false);
+  assert.deepEqual(agree.flaggedDocumentIds, []);
+});
+
+test("documents without a readable name are never counted as another patient", () => {
+  const scope = analyzePatientScope([
+    identityDocument("d1", "a.pdf", "Erika Mustermann"),
+    { documentId: "d2", documentName: "b.pdf", status: "processed", patientName: null },
+    { documentId: "d3", documentName: "c.pdf", status: "failed", patientName: null },
+  ]);
+
+  assert.equal(scope.needsChoice, false);
+  assert.deepEqual(scope.flaggedDocumentIds, []);
+  assert.deepEqual(scope.unreadDocumentIds, ["d2", "d3"]);
+});
+
+test("choosing one patient leaves out every named document of the others, but keeps unread ones", () => {
+  const scope = analyzePatientScope([
+    identityDocument("d1", "a.pdf", "Walter Brunnhuber"),
+    identityDocument("d2", "b.pdf", "Walter Brunnhuber"),
+    identityDocument("d3", "c.pdf", "Anton Sedlmair"),
+    { documentId: "d4", documentName: "d.pdf", status: "processed", patientName: null },
+  ]);
+
+  assert.deepEqual(documentsOutsidePatient(scope, scope.groups[0].key), ["d3"]);
+  assert.deepEqual(documentsOutsidePatient(scope, scope.groups[1].key), ["d1", "d2"]);
+  assert.deepEqual(documentsOutsidePatient(scope, "unknown-key"), []);
 });
 
 function identityDocument(

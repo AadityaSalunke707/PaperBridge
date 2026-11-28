@@ -175,3 +175,77 @@ export function comparePatientNames(
     documents,
   };
 }
+
+export type PatientGroup = {
+  /** Normalized name; stable key for "only this patient". */
+  key: string;
+  /** Name as read from the first document of this group. */
+  name: string;
+  documentIds: string[];
+};
+
+export type PatientScopeAnalysis = {
+  /** Patients with a readable name, most documents first (ties keep upload order). */
+  groups: PatientGroup[];
+  /** Key and name of the patient with strictly the most documents; null on a tie. */
+  mainKey: string | null;
+  mainName: string | null;
+  /** True when more than one patient name was read: the doctor must choose. */
+  needsChoice: boolean;
+  /** Documents to mark red: named documents of anyone but the main patient. */
+  flaggedDocumentIds: string[];
+  /** Documents with no readable name. Never treated as another patient. */
+  unreadDocumentIds: string[];
+};
+
+/**
+ * Most scans are for one patient, so a document with a different name is
+ * probably a wrong page. Groups documents by patient name; the patient with
+ * the most documents is the main one. Matching names do not verify identity.
+ */
+export function analyzePatientScope(
+  documents: PatientIdentityDocument[],
+): PatientScopeAnalysis {
+  const byKey = new Map<string, PatientGroup>();
+  const unreadDocumentIds: string[] = [];
+
+  for (const document of documents) {
+    if (!document.patientName) {
+      unreadDocumentIds.push(document.documentId);
+      continue;
+    }
+    const key = normalizePatientName(document.patientName.name);
+    const group = byKey.get(key);
+    if (group) group.documentIds.push(document.documentId);
+    else byKey.set(key, { key, name: document.patientName.name, documentIds: [document.documentId] });
+  }
+
+  const groups = [...byKey.values()].sort(
+    (a, b) => b.documentIds.length - a.documentIds.length,
+  );
+  const needsChoice = groups.length > 1;
+  const hasMain = groups.length === 1 || (needsChoice && groups[0].documentIds.length > groups[1].documentIds.length);
+  const main = hasMain ? groups[0] : null;
+
+  return {
+    groups,
+    mainKey: main?.key ?? null,
+    mainName: main?.name ?? null,
+    needsChoice,
+    flaggedDocumentIds: needsChoice
+      ? groups.filter((group) => group !== main).flatMap((group) => group.documentIds)
+      : [],
+    unreadDocumentIds,
+  };
+}
+
+/** Ids of named documents that belong to a patient other than `key`. */
+export function documentsOutsidePatient(
+  scope: PatientScopeAnalysis,
+  key: string,
+): string[] {
+  if (!scope.groups.some((group) => group.key === key)) return [];
+  return scope.groups
+    .filter((group) => group.key !== key)
+    .flatMap((group) => group.documentIds);
+}

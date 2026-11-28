@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import test from "node:test";
 
 import {
-  newDiagnosis, newMedication, saveFields, toReviewDraft, toggleIncluded,
+  excludeDocumentItems, newDiagnosis, newMedication, restoreItems, saveFields, toReviewDraft, toggleIncluded,
 } from "../lib/review-draft.ts";
 
 test("maps only supported extraction fields and preserves document/page references", () => {
@@ -89,4 +89,47 @@ test("edits retain original extracted wording and source; custom status remains 
   assert.equal(saved.sourceWording, original.text);
   assert.equal(saved.statusText, "As written in source");
   assert.equal(original.text, "Synthetic full wording");
+});
+
+function scopeDraft() {
+  return toReviewDraft({
+    diagnoses: [
+      { id: "d1", description: "A", sourceDocumentId: "doc1" },
+      { id: "d2", description: "B", sourceDocumentId: "doc2" },
+    ],
+    medications: [
+      { id: "m1", text: "M1", substance: "x", sourceDocumentId: "doc2" },
+      { id: "m2", text: "M2", substance: "y", sourceDocumentId: "doc1" },
+    ],
+  });
+}
+
+test("leaving a patient out unticks only the included items of those documents and reports them", () => {
+  const draft = scopeDraft();
+  draft.medications[1] = { ...draft.medications[1], included: false };
+  const result = excludeDocumentItems(draft, ["doc2"]);
+  assert.deepEqual(result.changedIds.sort(), ["d2", "m1"]);
+  assert.equal(result.draft.diagnoses[0].included, true);
+  assert.equal(result.draft.diagnoses[1].included, false);
+  assert.equal(result.draft.medications[0].included, false);
+  assert.equal(result.draft.medications[1].included, false); // was already off, untouched
+  assert.deepEqual(result.draft.diagnoses[1].manualFields, []); // not a doctor edit
+  assert.equal(draft.diagnoses[1].included, true); // input not mutated
+});
+
+test("restoring puts back exactly the items that were left out, nothing else", () => {
+  const draft = scopeDraft();
+  const { draft: off, changedIds } = excludeDocumentItems(draft, ["doc2"]);
+  const doctorUntick = { ...off, diagnoses: off.diagnoses.map((d) => d.id === "d1" ? { ...d, included: false } : d) };
+  const restored = restoreItems(doctorUntick, changedIds);
+  assert.equal(restored.diagnoses[1].included, true);
+  assert.equal(restored.medications[0].included, true);
+  assert.equal(restored.diagnoses[0].included, false); // the doctor's own untick stays
+});
+
+test("manual items without a source document are never left out", () => {
+  const draft = scopeDraft();
+  draft.diagnoses.push(newDiagnosis("manual-1"));
+  const result = excludeDocumentItems(draft, ["doc1", "doc2"]);
+  assert.equal(result.draft.diagnoses[2].included, true);
 });

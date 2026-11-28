@@ -5,6 +5,7 @@ import { useRouter } from "next/navigation";
 
 import {
   ArrowLeft,
+  Check,
   ChevronDown,
   CircleExclamationPoint,
   Eye,
@@ -93,13 +94,14 @@ export function ExtractionResults({
     | null
   >(null);
   const router = useRouter();
-  const { clinical, updateDraft, setGroupConfirmed, approveGroup, clearSession } = usePatientSession();
+  const { clinical, updateDraft, setGroupConfirmed, approveGroup, setGroupAssignment, clearSession } = usePatientSession();
   const [finishOpen, setFinishOpen] = useState(false);
   type Section = "diagnoses" | "medications" | "all";
   const [copied, setCopied] = useState<Section | null>(null);
   const [copyError, setCopyError] = useState<Section | null>(null);
   const [copying, setCopying] = useState<Section | null>(null);
   const [openGroup, setOpenGroup] = useState<string | null>(null);
+  const [showGrouping, setShowGrouping] = useState(false);
   const copyAttemptRef = useRef(0);
 
   const view = useMemo(
@@ -113,6 +115,7 @@ export function ExtractionResults({
   );
   const groups = useMemo(() => {
     if (!patientScope) return [];
+    const overrides = clinical?.groupOverrides ?? {};
     const proposed = patientScope.groups.map((group) => ({
       key: group.key, name: group.name, documentIds: [] as string[],
     })).sort((a, b) => {
@@ -123,14 +126,15 @@ export function ExtractionResults({
     const unclear = { key: "__unclear__", name: "Patient unclear", documentIds: [] as string[] };
     for (const doc of view?.identity.documents ?? []) {
       const proposedKey = patientScope.groups.find((group) => group.documentIds.includes(doc.documentId))?.key;
-      const group = proposed.find((entry) => entry.key === proposedKey);
+      const assigned = Object.hasOwn(overrides, doc.documentId) ? overrides[doc.documentId] : proposedKey;
+      const group = proposed.find((entry) => entry.key === assigned);
       (group ?? unclear).documentIds.push(doc.documentId);
     }
     const unattributed = [...(draft?.diagnoses ?? []), ...(draft?.medications ?? [])].some((item) =>
       !item.source.documentId && (item.origin === "extracted" || !item.source.patientGroupKey));
     const unassignedWarnings = view?.warnings.some((warning) => !warning.sourceDocumentId);
     return [...proposed.filter((group) => group.documentIds.length), ...(unclear.documentIds.length || unattributed || unassignedWarnings ? [unclear] : [])];
-  }, [patientScope, view, draft]);
+  }, [patientScope, view, draft, clinical?.groupOverrides]);
   const activeKey = openGroup === "__none__" ? null
     : groups.some((group) => group.key === openGroup) ? openGroup : groups[0]?.key ?? null;
   const activeGroup = groups.find((group) => group.key === activeKey);
@@ -336,6 +340,30 @@ export function ExtractionResults({
           Different patient names detected. Review each patient separately.
         </p>
       )}
+      {patientScope?.needsChoice && <div className="mt-1">
+        <Button type="button" variant="ghost" className="min-h-11 px-1 text-sm text-primary"
+          aria-expanded={showGrouping} aria-controls="grouping-controls"
+          onClick={() => setShowGrouping((open) => !open)}>Check grouping</Button>
+        {showGrouping && <div id="grouping-controls" className="space-y-3 px-1 pb-2 text-sm">
+          <p className="text-text-secondary">Names are extracted, not verified. Move a document if names are spelled differently or its proposed group is wrong.</p>
+          {view.identity.documents.map((doc) => {
+            const proposed = patientScope.groups.find((group) => group.documentIds.includes(doc.documentId))?.key;
+            const assigned = Object.hasOwn(clinical?.groupOverrides ?? {}, doc.documentId)
+              ? clinical?.groupOverrides[doc.documentId] : proposed;
+            return <label key={doc.documentId} className="block break-words text-text-primary [overflow-wrap:anywhere]">
+              {doc.documentName}
+              <select value={assigned ?? "__unclear__"} disabled={editingSection !== null || copying !== null}
+                className="mt-1 min-h-11 w-full rounded-lg border border-border bg-surface px-2 text-base"
+                onChange={(event) => {
+                  setGroupAssignment(doc.documentId, event.target.value === "__unclear__" ? null : event.target.value, assigned ?? null);
+                }}>
+                {patientScope.groups.map((group) => <option key={group.key} value={group.key}>{group.name}</option>)}
+                <option value="__unclear__">Patient unclear</option>
+              </select>
+            </label>;
+          })}
+        </div>}
+      </div>}
       <Dialog open={filterOpen} onOpenChange={(open) => {
         setFilterOpen(open);
         if (!open) setSelectorPreview(null);
@@ -387,33 +415,46 @@ export function ExtractionResults({
         }) : null;
         const saved = clinical?.groupApprovals[group.key];
         const groupApproved = !unclear && saved && text?.combinedText === saved.combinedText ? saved : null;
-        return <section key={group.key} className="mt-4 rounded-2xl border border-border bg-surface p-3">
+        return <section key={group.key} className="mt-4 rounded-2xl border border-border bg-surface p-4">
           <button type="button" aria-expanded={expanded} aria-controls={`group-${index}`}
-            className="flex min-h-12 w-full items-center gap-2 text-left text-text-primary"
+            className="flex min-h-12 w-full items-center gap-3 text-left text-text-primary focus-visible:rounded-lg focus-visible:outline-2 focus-visible:outline-offset-2"
             disabled={copying !== null || editingSection !== null}
             onClick={() => { setOpenGroup(expanded ? "__none__" : group.key); setSelectedDocumentId(null); setCopied(null); setCopyError(null); }}>
-            <span className="min-w-0 flex-1 break-words font-semibold [overflow-wrap:anywhere]">
-              {group.name} · {group.documentIds.length} {group.documentIds.length === 1 ? "document" : "documents"}
+            <span className="min-w-0 flex-1">
+              <span className="block break-words text-lg font-bold leading-snug text-text-primary [overflow-wrap:anywhere]">{group.name}</span>
+              <span className="mt-1 flex flex-wrap items-center gap-x-1 text-sm text-text-secondary">
+                {group.documentIds.length} {group.documentIds.length === 1 ? "document" : "documents"} ·{" "}
+                {groupApproved ? <span className="inline-flex items-center gap-1 font-semibold text-success-text">
+                  <Check aria-hidden="true" className="size-4" /> Approved
+                </span> : "Not approved"}
+              </span>
             </span>
-            {groupApproved && <span className="shrink-0 text-xs font-semibold text-success-text">Approved</span>}
-            <ChevronDown aria-hidden="true" className={`size-5 shrink-0 text-primary ${expanded ? "rotate-180" : ""}`} />
+            <ChevronDown aria-hidden="true" className={`size-5 shrink-0 self-center text-primary ${expanded ? "rotate-180" : ""}`} />
           </button>
-          {expanded && <div id={`group-${index}`} className="border-t border-border pt-3">
+          {expanded && <div id={`group-${index}`} className="mt-4 border-t border-border pt-4">
             {unclear && <>
               <p className="text-sm text-warning-text">These documents have no usable patient name. Review the originals; unassigned information cannot be copied here.</p>
               {view.identity.status === "unverified" &&
                 <PatientIdentityCheck identity={view.identity} documents={view.documents} onViewDocument={setPreviewDoc} />}
             </>}
-            <Button type="button" variant="outline" className="mt-2 min-h-11 w-full rounded-xl text-primary" onClick={() => setFilterOpen(true)}>
-              Documents · {group.documentIds.length}
-            </Button>
-            {group.documentIds.map((id) => {
-              const doc = view.documents.find((entry) => entry.id === id);
-              return doc && <div key={id} className="mt-2 flex min-w-0 items-center justify-between gap-2 text-sm">
-                <span className="min-w-0 break-words text-text-secondary [overflow-wrap:anywhere]">{doc.name}</span>
-                <Button type="button" variant="ghost" className="min-h-11 shrink-0 text-primary" onClick={() => setPreviewDoc(doc)}>Preview</Button>
-              </div>;
-            })}
+            <details className="group mt-3">
+              <summary className="flex min-h-11 cursor-pointer list-none items-center justify-between gap-2 text-sm font-medium text-primary focus-visible:rounded focus-visible:outline-2 [&::-webkit-details-marker]:hidden">
+                Original documents ({group.documentIds.length})
+                <ChevronDown aria-hidden="true" className="size-4 shrink-0 group-open:rotate-180" />
+              </summary>
+              <ul className="space-y-1 pb-2">
+                {group.documentIds.map((id) => {
+                  const doc = view.documents.find((entry) => entry.id === id);
+                  return doc && <li key={id} className="flex min-w-0 items-center gap-2 border-t border-border">
+                    <span className="min-w-0 flex-1 break-words text-sm text-text-secondary [overflow-wrap:anywhere]">{doc.name}</span>
+                    <Button type="button" variant="ghost" size="icon" className="size-11 shrink-0 rounded-lg text-primary"
+                      aria-label={`Preview ${doc.name}`} onClick={() => setPreviewDoc(doc)}>
+                      <Eye aria-hidden="true" className="size-5" />
+                    </Button>
+                  </li>;
+                })}
+              </ul>
+            </details>
             <WarningSummary warnings={view.warnings.filter((warning) =>
               warning.sourceDocumentId ? group.documentIds.includes(warning.sourceDocumentId) : unclear)}
               documents={view.documents} onViewDocument={setPreviewDoc} onOpenDocuments={() => setFilterOpen(true)} />
@@ -440,7 +481,7 @@ export function ExtractionResults({
         const text = finalText?.[section === "diagnoses" ? "diagnosesText" : "medicationsText"] ?? "";
         const isEditing = editingSection === section && workingDraft !== null;
         return (
-          <section key={section} className="mt-8" aria-labelledby={`${section}-heading`}>
+          <section key={section} className={`mt-6 ${section === "medications" ? "border-t border-border pt-6" : ""}`} aria-labelledby={`${section}-heading`}>
             <div className="flex items-center justify-between gap-3">
               <h2 id={`${section}-heading`} className="scroll-mt-6 text-lg font-semibold text-text-primary">{label}</h2>
               {!isEditing && <Button type="button" variant="ghost" className="min-h-11 text-primary" onClick={() => beginSection(section)}>
@@ -467,16 +508,16 @@ export function ExtractionResults({
               </>
             ) : (
               <>
-                {text ? <ul className="mt-3 space-y-2 rounded-xl border border-border bg-surface p-4 text-base leading-relaxed text-text-primary">
+                {text ? <ul className="mt-2 space-y-2 break-words text-base leading-relaxed text-text-primary">
                   {text.split("\n").map((line, index) => <li key={index} className="break-words pl-5 -indent-5 [overflow-wrap:anywhere]">{line}</li>)}
                 </ul>
-                  : <EmptyNote title={`No ${section} included.`} body="Check the original documents or add an item using Edit." />}
+                  : <p className="mt-2 text-sm text-text-secondary">No {section} included. Check the original documents or use Edit.</p>}
               </>
             )}
           </section>
         );
       })}
-      <section className="mt-8 min-h-36 rounded-2xl border border-border bg-surface-subtle p-4" aria-label="Review and copy actions">
+      <section className="mt-6 min-h-36 border-t border-border pt-6" aria-label="Review and copy actions">
         {approved ? (
           <>
             <p role="status" className="text-sm font-semibold text-success-text">Approved · Ready to copy</p>
@@ -511,13 +552,15 @@ export function ExtractionResults({
         </section>;
       })}
 
-      <div className="mt-8 flex flex-col gap-2">
-        <Button type="button" variant="outline" className="min-h-12 w-full rounded-xl" onClick={onBackToDocuments}>Back to documents</Button>
+      <div className="mt-8 flex flex-col items-start gap-3 border-t border-border pt-5">
+        <Button type="button" variant="ghost" className="min-h-11 text-primary" onClick={onBackToDocuments}>
+          <ArrowLeft aria-hidden="true" className="size-4" /> Back to documents
+        </Button>
         <Dialog open={finishOpen} onOpenChange={setFinishOpen}>
-          <DialogTrigger render={<Button type="button" variant="outline" className="min-h-12 w-full rounded-xl" />}>Finish session</DialogTrigger>
+          <DialogTrigger render={<Button type="button" variant="outline" className="min-h-11 rounded-xl" />}>Finish session</DialogTrigger>
           <DialogContent className="max-h-[calc(100dvh-2rem)] max-w-[calc(100vw-2rem)] overflow-y-auto rounded-2xl">
             <DialogHeader><DialogTitle className="pr-11 text-lg">Finish session?</DialogTitle></DialogHeader>
-            <p className="text-base leading-relaxed">This clears the current temporary session on this device. Text already copied to the clipboard is not cleared automatically.</p>
+            <p className="text-base leading-relaxed">This clears the current temporary session, including unfinished reviews and approvals. Text already copied to the clipboard is not cleared automatically.</p>
             <div className="flex flex-col gap-2">
               <Button type="button" variant="outline" className="min-h-12" onClick={() => setFinishOpen(false)}>Keep session</Button>
               <Button type="button" className="min-h-12" onClick={() => {
@@ -747,15 +790,6 @@ function documentStatusLabel(status: DocumentSummary["status"]): string {
   if (status === "processed") return "Processed";
   if (status === "failed") return "Processing failed";
   return "Status unavailable";
-}
-
-function EmptyNote({ title, body }: { title: string; body: string }) {
-  return (
-    <div className="mt-3 rounded-2xl border border-border bg-surface-subtle p-4">
-      <p className="text-sm font-medium text-text-primary">{title}</p>
-      <p className="mt-1 text-sm leading-relaxed text-text-secondary">{body}</p>
-    </div>
-  );
 }
 
 /* ---------- safe wrapper ---------- */

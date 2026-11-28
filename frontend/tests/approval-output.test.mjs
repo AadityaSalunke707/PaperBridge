@@ -45,3 +45,18 @@ test("retains negation, strength and dose without guessing missing fields or mer
   assert.equal(result.medicationsText, "• Wirkstoff, 5 mg/mL: 1/2 mL; oral; täglich\n• Anderer Wirkstoff: nach Bedarf");
   assert.doesNotMatch(result.medicationsText, /dose|route|frequency|Original wording/i);
 });
+
+test("does not repeat an already expressed status, pipe-separated values, or technical labels", () => {
+  const diagnosis = {
+    ...newDiagnosis("d1"), name: "Schlafapnoe",
+    statusText: "Verdacht, keine gesicherte Diagnose",
+    original: { text: "Schlafapnoe: Verdacht, keine gesicherte Diagnose; Verdacht, keine gesicherte Diagnose" },
+  };
+  const medication = {
+    ...newMedication("m1"), ingredient: "Wirkstoff", sourceWording: "Wirkstoff 5 mg | täglich | Genannt: nach Bedarf",
+    dose: "1 Tablette", frequency: "täglich",
+  };
+  const result = formatFinalText({ diagnoses: [diagnosis], medications: [medication] });
+  assert.equal(result.diagnosesText, "• Schlafapnoe: Verdacht, keine gesicherte Diagnose");
+  assert.equal(result.medicationsText, "• Wirkstoff, 5 mg: 1 Tablette; täglich; nach Bedarf");
+});

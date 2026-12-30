@@ -7,7 +7,11 @@
  * Mistral call from the browser; nothing logged; request/response
  * passed through unchanged. Backend owns OCR + `MISTRAL_OCR_*`.
  */
-const BACKEND_URL = process.env.EXTRACTION_BACKEND_URL?.trim() || "http://localhost:3001";
+const BACKEND_URL =
+  process.env.EXTRACTION_BACKEND_URL?.trim() ||
+  (process.env.VERCEL_URL
+    ? `https://${process.env.VERCEL_URL}`
+    : "http://localhost:3001");
 
 export async function POST(request: Request): Promise<Response> {
   let formData: FormData;

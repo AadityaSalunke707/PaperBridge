@@ -32,9 +32,9 @@ Deploy the repository root as a Vercel project. [`vercel.json`](./vercel.json)
 defines `frontend/` and `paperbridgeapp/` as separate Next.js services, routes
 `/api/ocr` to the OCR service, and sends all other paths to the frontend.
 
-Set `EXTRACTION_BACKEND_URL` on the frontend service to the HTTPS origin used
-for this Vercel project (without a trailing slash), so its `/api/extract`
-proxy reaches the routed OCR service. Set `AZURE_OPENAI_ENDPOINT`,
-`AZURE_OPENAI_API_KEY`, and `AZURE_OPENAI_DEPLOYMENT` on the
-`paperbridgeapp` service. Keep the API key server-side; do not use a
-`NEXT_PUBLIC_*` variable.
+On Vercel, the frontend's `/api/extract` proxy uses the deployment's HTTPS
+origin to reach the routed OCR service. Set `EXTRACTION_BACKEND_URL` on the
+frontend service only if you need to override that origin (without a trailing
+slash). Set `AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_API_KEY`, and
+`AZURE_OPENAI_DEPLOYMENT` on the `paperbridgeapp` service. Keep the API key
+server-side; do not use a `NEXT_PUBLIC_*` variable.

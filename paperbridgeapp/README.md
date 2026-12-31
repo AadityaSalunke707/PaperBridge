@@ -35,10 +35,19 @@ The easiest way to deploy your Next.js app is to use the [Vercel Platform](https
 
 Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
 
-## Azure OpenAI OCR
+## Groq OCR
 
-The OCR route uses the Azure OpenAI Responses API for image and PDF
-transcription. Copy `.env.example` to `.env.local` and set
-`AZURE_OPENAI_API_KEY` to the server-side key for the configured deployment.
-Keep the key out of source control and do not expose it through `NEXT_PUBLIC_*`
-variables.
+The OCR route uses Groq's Responses API for image and PDF transcription. PDF
+pages are rendered locally and sent to Groq one at a time. Copy `.env.example`
+to `.env.local`, then set `GROQ_API_KEY` and a vision-capable model that
+supports strict structured outputs in `GROQ_MODEL` (the example uses
+`qwen/qwen3.8-27b`).
+Local PDF rendering requires Node.js 22.13 or later.
+
+To use OpenAI instead, set `OCR_PROVIDER=openai`, `OPENAI_API_KEY`, and
+`OPENAI_MODEL`. To use Azure OpenAI, set `OCR_PROVIDER=azure` and provide
+`AZURE_OPENAI_ENDPOINT`, `AZURE_OPENAI_DEPLOYMENT`, and
+`AZURE_OPENAI_API_KEY`.
+
+Keep API keys out of source control and do not expose them through
+`NEXT_PUBLIC_*` variables.

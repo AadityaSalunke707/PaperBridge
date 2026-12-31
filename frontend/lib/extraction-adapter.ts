@@ -175,7 +175,7 @@ async function submitOne(
         documentId: doc.id,
         name: doc.name,
         status: "failure",
-        message: responseErrorMessage(response),
+        message: await responseErrorMessage(response),
       };
     }
 
@@ -217,7 +217,7 @@ async function submitOne(
   }
 }
 
-function responseErrorMessage(response: Response): string {
+async function responseErrorMessage(response: Response): Promise<string> {
   if (
     response.headers.get("X-PaperBridge-Proxy") === "backend-unreachable"
   ) {
@@ -235,6 +235,10 @@ function responseErrorMessage(response: Response): string {
   if (response.status === 422) {
     return "No readable text was returned. Retake or import a clearer scan.";
   }
+  if (response.status >= 500) {
+    const backendMessage = await responseBodyErrorMessage(response);
+    if (backendMessage) return backendMessage;
+  }
   if (response.status === 503) {
     return "The extraction backend is not configured. Check its server environment.";
   }
@@ -242,4 +246,31 @@ function responseErrorMessage(response: Response): string {
     return `OCR processing failed (HTTP ${response.status}). Check the backend and OCR provider.`;
   }
   return SAFE_ERROR;
+}
+
+async function responseBodyErrorMessage(
+  response: Response,
+): Promise<string | null> {
+  if (!response.headers.get("content-type")?.includes("application/json")) {
+    return null;
+  }
+
+  let body: unknown;
+  try {
+    body = await response.json();
+  } catch {
+    return null;
+  }
+
+  if (
+    typeof body !== "object" ||
+    body === null ||
+    !("error" in body) ||
+    typeof body.error !== "string"
+  ) {
+    return null;
+  }
+
+  const message = body.error.trim();
+  return message.length > 0 && message.length <= 300 ? message : null;
 }

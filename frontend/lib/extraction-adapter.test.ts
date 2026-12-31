@@ -122,6 +122,30 @@ test("reports an upstream timeout without calling it a backend connection failur
   }
 });
 
+test("shows a safe backend diagnostic for an upstream server error", async () => {
+  const originalFetch = globalThis.fetch;
+  const diagnostic =
+    "Azure OpenAI returned HTTP 401. Check the endpoint, key, and deployment name.";
+  globalThis.fetch = async () =>
+    Response.json(
+      { error: diagnostic },
+      { status: 502, headers: { "X-PaperBridge-Proxy": "backend" } },
+    );
+
+  try {
+    const outcome = await createBackendExtractionAdapter().extract([
+      document("upstream-error.jpg"),
+    ]);
+
+    assert.equal(outcome.status, "failure");
+    if (outcome.status === "failure") {
+      assert.equal(outcome.message, diagnostic);
+    }
+  } finally {
+    globalThis.fetch = originalFetch;
+  }
+});
+
 function document(name: string): SelectedDocument {
   return {
     id: name,
